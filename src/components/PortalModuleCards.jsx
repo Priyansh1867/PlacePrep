@@ -12,7 +12,6 @@ import artFeedback from '../assets/images/module-illustrations/feedback-loop-v1.
 import artOffCampus from '../assets/images/module-illustrations/off-campus-v1.png';
 import artNotifications from '../assets/images/module-illustrations/push-notifications-v1.png';
 import artQuestionBank from '../assets/images/module-illustrations/question-bank-v1.png';
-import artDsa from '../assets/images/module-illustrations/dsa-studio-v1.png';
 import artCrt from '../assets/images/module-illustrations/crt-attendance-v1.png';
 import artClassAttendance from '../assets/images/module-illustrations/class-attendance-v1.png';
 import artResumeAts from '../assets/images/module-illustrations/resume-ats-v1.png';
@@ -40,7 +39,6 @@ const CARD_IMAGE_MAP = {
   'faculty-monitoring': artFaculty,
   'upcoming-drives': artDrives,
   'question-bank': artQuestionBank,
-  'dsa-studio': artDsa,
   'crt-attendance': artCrt,
   'mock-interview': artLive,
   'class-attendance': artClassAttendance,

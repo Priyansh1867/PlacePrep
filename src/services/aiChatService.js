@@ -1,4 +1,4 @@
-import { getAuthToken } from './api.js';
+import { getAuthToken, getApiBase } from './api.js';
 
 
 export function parseEvents(buffer, onText, onError) {
@@ -268,7 +268,7 @@ export async function streamAiChat(message, { signal, onText = () => {}, onError
 
   let response;
   try {
-    response = await fetch('/api/ai/chat', {
+    response = await fetch(`${getApiBase()}/ai/chat`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',

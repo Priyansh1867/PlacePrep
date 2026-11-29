@@ -1,22 +1,23 @@
+import { QUESTION_SECTIONS, getQuestionSection } from '../services/questionBankService';
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
-import { 
-  ChevronLeft, 
-  ChevronRight, 
-  Bookmark, 
-  CheckCircle2, 
-  RotateCcw, 
-  Eye, 
-  EyeOff, 
-  Sparkles, 
-  Code2, 
-  HelpCircle, 
-  Flame, 
-  Lightbulb, 
-  Calendar, 
-  ShieldCheck, 
-  Check, 
-  Share2, 
-  Copy, 
+import {
+  ChevronLeft,
+  ChevronRight,
+  Bookmark,
+  CheckCircle2,
+  RotateCcw,
+  Eye,
+  EyeOff,
+  Sparkles,
+  Code2,
+  HelpCircle,
+  Flame,
+  Lightbulb,
+  Calendar,
+  ShieldCheck,
+  Check,
+  Share2,
+  Copy,
   Layers,
   Search,
   Filter,
@@ -31,12 +32,12 @@ import {
   BookOpen,
   Award
 } from 'lucide-react';
-import { 
-  getPracticedQuestions, 
-  togglePracticedQuestion, 
-  getSavedQuestions, 
-  toggleSavedQuestion, 
-  getRevisionList, 
+import {
+  getPracticedQuestions,
+  togglePracticedQuestion,
+  getSavedQuestions,
+  toggleSavedQuestion,
+  getRevisionList,
   toggleRevisionQuestion,
   getCompanies,
   getCurrentUser
@@ -53,10 +54,10 @@ import {
   computeStudentQuestionStats
 } from '../services/questionBankService';
 
-export default function QuestionPrepPage({ 
-  initialQuestion, 
-  roundType, 
-  companyId, 
+export default function QuestionPrepPage({
+  initialQuestion,
+  roundType,
+  companyId,
   onBack,
   onNavigateToMock
 }) {
@@ -73,6 +74,7 @@ export default function QuestionPrepPage({
 
   // Filters state
   const [searchQuery, setSearchQuery] = useState('');
+  const [selectedSection, setSelectedSection] = useState('all');
   const [selectedSubject, setSelectedSubject] = useState('ALL');
   const [selectedType, setSelectedType] = useState('ALL');
   const [selectedDifficulty, setSelectedDifficulty] = useState('ALL');
@@ -147,6 +149,8 @@ export default function QuestionPrepPage({
         if (!match) return false;
       }
 
+      if (selectedSection !== 'all' && getQuestionSection(q) !== selectedSection) return false;
+
       // 2. Subject filter
       if (selectedSubject !== 'ALL') {
         if (q.subject !== selectedSubject) return false;
@@ -180,7 +184,7 @@ export default function QuestionPrepPage({
 
       return true;
     });
-  }, [questions, searchQuery, selectedSubject, selectedType, selectedDifficulty, selectedCompany, selectedStatus, attemptsMap, practicedIds, savedIds]);
+  }, [questions, searchQuery, selectedSection, selectedSubject, selectedType, selectedDifficulty, selectedCompany, selectedStatus, attemptsMap, practicedIds, savedIds]);
 
   // Active question in Practice Mode
   const activeQuestionIndex = useMemo(() => {
@@ -250,7 +254,7 @@ export default function QuestionPrepPage({
   const handleSubmitAttempt = () => {
     if (!currentQ) return;
 
-    if (currentQ.type === 'MCQ' || currentQ.type === 'APTITUDE') {
+    if ((currentQ.type === 'MCQ' || currentQ.type === 'APTITUDE') && Array.isArray(currentQ.options) && currentQ.options.length > 0) {
       if (selectedMcqOption === null) return;
       const isCorrect = currentQ.correctOption !== null ? (selectedMcqOption === currentQ.correctOption) : true;
       const attemptData = {
@@ -317,6 +321,9 @@ export default function QuestionPrepPage({
   // Helper for Type Badges
   const getTypeBadge = (type) => {
     switch (type) {
+      case 'HR':
+      case 'MANAGERIAL':
+        return <span className="rounded bg-indigo-50 px-2 py-0.5 text-[10px] font-bold text-indigo-700">{type === 'HR' ? 'HR' : 'Managerial'}</span>;
       case 'MCQ':
         return <span className="px-2 py-0.5 rounded bg-blue-100 text-blue-800 font-bold text-[10px] uppercase">MCQ</span>;
       case 'CODING':
@@ -348,7 +355,7 @@ export default function QuestionPrepPage({
   if (viewMode === 'DASHBOARD') {
     return (
       <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6 animate-in fade-in duration-150">
-        
+
         {/* Dashboard Header */}
         <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-slate-900 via-indigo-950 to-slate-900 p-6 sm:p-8 text-white border border-indigo-900/40 shadow-xl">
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6 relative z-10">
@@ -419,7 +426,7 @@ export default function QuestionPrepPage({
 
         {/* Filter Bar & Controls */}
         <div className="bg-white rounded-3xl border border-slate-200 p-5 shadow-sm space-y-4">
-          
+
           {/* Top Row: Search & Dropdown Filters */}
           <div className="flex flex-col md:flex-row items-stretch md:items-center gap-3">
             {/* Search Input */}
@@ -483,7 +490,10 @@ export default function QuestionPrepPage({
           </div>
 
           {/* Subject Filter Pills */}
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 text-xs border-t border-slate-100 pt-3">
+          <div className="flex flex-wrap items-center gap-2" aria-label="Interview sections">
+              {['all', ...QUESTION_SECTIONS].map(section => <button type="button" key={section} onClick={() => setSelectedSection(section)} aria-pressed={selectedSection === section} className={`rounded-xl px-3 py-2 text-xs font-bold ${selectedSection === section ? 'bg-indigo-600 text-white' : 'bg-indigo-50 text-indigo-700'}`}>{section === 'all' ? 'All sections' : section}</button>)}
+            </div>
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-1 text-xs border-t border-slate-100 pt-3">
             <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider mr-1 shrink-0">Subject:</span>
             {QUESTION_SUBJECTS.map(subj => {
               const isSelected = selectedSubject === subj.id;
@@ -503,12 +513,13 @@ export default function QuestionPrepPage({
               );
             })}
 
-            {(searchQuery || selectedSubject !== 'ALL' || selectedType !== 'ALL' || selectedDifficulty !== 'ALL' || selectedCompany !== 'ALL' || selectedStatus !== 'ALL') && (
+            {(searchQuery || selectedSection !== 'all' || selectedSubject !== 'ALL' || selectedType !== 'ALL' || selectedDifficulty !== 'ALL' || selectedCompany !== 'ALL' || selectedStatus !== 'ALL') && (
               <button
                 type="button"
                 onClick={() => {
                   setSearchQuery('');
                   setSelectedSubject('ALL');
+                  setSelectedSection('all');
                   setSelectedType('ALL');
                   setSelectedDifficulty('ALL');
                   setSelectedCompany('ALL');
@@ -535,6 +546,7 @@ export default function QuestionPrepPage({
               onClick={() => {
                 setSearchQuery('');
                 setSelectedSubject('ALL');
+                  setSelectedSection('all');
                 setSelectedType('ALL');
                 setSelectedDifficulty('ALL');
                 setSelectedCompany('ALL');
@@ -688,11 +700,11 @@ export default function QuestionPrepPage({
   const isCurrentPracticed = practicedIds.includes(currentQ.id);
   const isCurrentSaved = savedIds.includes(currentQ.id);
   const isCurrentRevision = revisionIds.includes(currentQ.id);
-  const isMcq = currentQ.type === 'MCQ' || currentQ.type === 'APTITUDE';
+  const isMcq = (currentQ.type === 'MCQ' || currentQ.type === 'APTITUDE') && Array.isArray(currentQ.options) && currentQ.options.length > 0;
 
   return (
     <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6 animate-in fade-in duration-150">
-      
+
       {/* Top Header: Back & Navigation Controls */}
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
         <button
@@ -735,7 +747,7 @@ export default function QuestionPrepPage({
 
       {/* Main Question Practice Card */}
       <div className="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden space-y-0">
-        
+
         {/* Card Header & Badges */}
         <div className="p-6 sm:p-8 bg-slate-50/70 border-b border-slate-200 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -976,6 +988,11 @@ export default function QuestionPrepPage({
                 {currentQ.explanation || currentQ.suggestedAnswer}
               </div>
 
+              {currentQ.example && <div className="rounded-xl border border-slate-200 bg-white p-4"><h4 className="text-xs font-bold text-slate-500">Example</h4><p className="mt-2 text-sm text-slate-700">{currentQ.example}</p></div>}
+              {currentQ.complexity && <p className="text-sm text-slate-600"><strong>Complexity: </strong>{currentQ.complexity}</p>}
+              {currentQ.edgeCases && <p className="text-sm text-slate-600"><strong>Edge cases: </strong>{currentQ.edgeCases.join('; ')}</p>}
+              {currentQ.sourceNote && <p className="text-xs text-slate-500">{currentQ.sourceNote}</p>}
+
               {/* Sample Code for Technical / Coding / SQL */}
               {currentQ.sampleCode && (
                 <div className="pt-3 border-t border-slate-200 space-y-2">
@@ -995,7 +1012,7 @@ export default function QuestionPrepPage({
 
         {/* Interactive Action Footer Bar */}
         <div className="px-6 sm:px-8 py-4 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3 text-xs">
-          
+
           <div className="flex flex-wrap items-center gap-2">
             {/* Mark as Practiced Check */}
             <button
@@ -1044,7 +1061,7 @@ export default function QuestionPrepPage({
           {onNavigateToMock && (
             <button
               type="button"
-              onClick={() => onNavigateToMock(null, currentQ.type === 'HR' ? 'hr' : 'technical')}
+              onClick={() => onNavigateToMock(null, ['Technical', 'HR', 'Managerial'].includes(getQuestionSection(currentQ)) ? getQuestionSection(currentQ).toLowerCase() : 'technical')}
               className="px-4 py-2 rounded-xl bg-indigo-50 text-indigo-700 hover:bg-indigo-100 font-bold transition flex items-center gap-1.5 cursor-pointer ml-auto"
             >
               <Sparkles className="w-3.5 h-3.5 text-indigo-600" />

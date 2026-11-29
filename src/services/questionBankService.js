@@ -2,9 +2,9 @@
 // Manages question filtering, interactive attempt evaluation,
 // student-isolated performance metrics, and database/storage synchronization.
 
-import { 
-  getInterviewQuestions, 
-  getPracticedQuestions, 
+import {
+  getInterviewQuestions,
+  getPracticedQuestions,
   togglePracticedQuestion,
   getSavedQuestions,
   toggleSavedQuestion,
@@ -21,7 +21,8 @@ export const QUESTION_SUBJECTS = [
   { id: 'CORE_CS', label: 'Core Computer Science', short: 'OS, CN & OOP' },
   { id: 'APTITUDE', label: 'Aptitude & Quantitative', short: 'Aptitude' },
   { id: 'FULLSTACK', label: 'Full Stack & Web Dev', short: 'Web & API' },
-  { id: 'HR', label: 'HR & Behavioral', short: 'HR' }
+  { id: 'HR', label: 'HR & Behavioral', short: 'HR' },
+  { id: 'MANAGERIAL', label: 'Managerial', short: 'Managerial' }
 ];
 
 export const QUESTION_TYPES = [
@@ -269,15 +270,15 @@ WITH RankedSalaries AS (
     SELECT salary, DENSE_RANK() OVER (ORDER BY salary DESC) as rnk
     FROM Employee
 )
-SELECT salary 
-FROM RankedSalaries 
+SELECT salary
+FROM RankedSalaries
 WHERE rnk = 2 -- replace 2 with target N
 LIMIT 1;
 
 -- Alternative compatible with MySQL / PostgreSQL without CTE:
-SELECT DISTINCT salary 
-FROM Employee 
-ORDER BY salary DESC 
+SELECT DISTINCT salary
+FROM Employee
+ORDER BY salary DESC
 LIMIT 1 OFFSET 1; -- for 2nd highest, OFFSET is N - 1`,
     suggestedAnswer: 'DENSE_RANK() handles salary ties appropriately without skipping rank numbers.',
     frequencyScore: 96,
@@ -325,7 +326,7 @@ LIMIT 1 OFFSET 1; -- for 2nd highest, OFFSET is N - 1`,
 export function normalizeQuestionBankItem(rawQ, index = 0) {
   const id = rawQ.id || rawQ.questionId || `qb-${index + 1}`;
   const title = rawQ.question || rawQ.title || `Interview Question #${index + 1}`;
-  
+
   // Detect question type
   let type = rawQ.type || 'TECHNICAL';
   if (Array.isArray(rawQ.options) && rawQ.options.length > 0) {
@@ -338,6 +339,11 @@ export function normalizeQuestionBankItem(rawQ, index = 0) {
     type = 'APTITUDE';
   }
 
+  if (rawQ.section === 'Coding') type = 'CODING';
+  else if (rawQ.section === 'Aptitude') type = 'APTITUDE';
+  else if (rawQ.section === 'HR' || rawQ.round === 'hr') type = 'HR';
+  else if (rawQ.section === 'Managerial') type = 'MANAGERIAL';
+
   // Detect subject
   let subject = rawQ.subject || 'DSA';
   const cat = (rawQ.category || '').toLowerCase();
@@ -347,6 +353,9 @@ export function normalizeQuestionBankItem(rawQ, index = 0) {
   else if (cat.includes('web') || cat.includes('fullstack') || cat.includes('react') || cat.includes('api')) subject = 'FULLSTACK';
   else if (cat.includes('hr') || rawQ.round === 'hr') subject = 'HR';
   else subject = 'DSA';
+
+  if (rawQ.section === 'Aptitude') subject = 'APTITUDE';
+  if (rawQ.section === 'Managerial') subject = 'MANAGERIAL';
 
   return {
     ...rawQ,
@@ -361,11 +370,11 @@ export function normalizeQuestionBankItem(rawQ, index = 0) {
     companyName: rawQ.companyName || (rawQ.companyId ? rawQ.companyId.toUpperCase() : 'General Panel'),
     options: Array.isArray(rawQ.options) ? rawQ.options : null,
     correctOption: typeof rawQ.correctOption === 'number' ? rawQ.correctOption : null,
-    explanation: rawQ.explanation || rawQ.approach || rawQ.suggestedAnswer || '',
+    explanation: rawQ.explanation || rawQ.suggestedAnswer || rawQ.approach || '',
     approach: rawQ.approach || '',
     suggestedAnswer: rawQ.suggestedAnswer || '',
     sampleCode: rawQ.sampleCode || '',
-    frequencyScore: rawQ.frequencyScore || 85,
+    frequencyScore: rawQ.frequencyScore ?? null,
     skills: Array.isArray(rawQ.skills) ? rawQ.skills : ['Placement Prep']
   };
 }
@@ -393,6 +402,8 @@ export async function loadQuestionBankPool() {
   STANDARD_QUESTION_CATALOG.forEach(q => {
     combinedMap.set(q.id, normalizeQuestionBankItem(q));
   });
+
+  getQuestionBank().forEach(q => combinedMap.set(q.id, normalizeQuestionBankItem(q)));
 
   // Then add backend DB questions
   backendQs.forEach((q, idx) => {
@@ -514,4 +525,39 @@ export function computeStudentQuestionStats(studentId, questionsPool = []) {
     savedCount: getSavedQuestions().length,
     revisionCount: getRevisionList().length
   };
+}
+
+import curated from '../data/curatedQuestionBank.json' with { type: 'json' };
+
+export const QUESTION_SECTIONS = ['Technical', 'HR', 'Managerial', 'Aptitude', 'Coding'];
+
+export function getQuestionSection(question) {
+  if (QUESTION_SECTIONS.includes(question.section)) return question.section;
+  const value = `${question.round || ''} ${question.category || ''}`.toLowerCase();
+  if (/manager|leadership/.test(value)) return 'Managerial';
+  if (/\bhr\b|behavior|behaviour/.test(value)) return 'HR';
+  if (/aptitude|reasoning|quantitative/.test(value)) return 'Aptitude';
+  if (/coding|programming|algorithm|data structure|\bdsa\b/.test(value)) return 'Coding';
+  return 'Technical';
+}
+
+export function getQuestionBank(liveQuestions = []) {
+  const merged = new Map();
+  for (const question of [...curated, ...getInterviewQuestions(), ...liveQuestions]) {
+    if (!question?.id || !question.question) continue;
+    merged.set(question.id, { ...question, section: getQuestionSection(question) });
+  }
+  return [...merged.values()].sort((a, b) => (a.priorityRank ?? 2) - (b.priorityRank ?? 2) || String(a.id).localeCompare(String(b.id)));
+}
+
+export function filterQuestionBank(questions, { section = 'all', search = '', difficulty = 'all', priority = 'all', company = 'all' } = {}) {
+  const terms = search.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  return questions.filter(question => {
+    const searchable = [question.question, question.category, question.section, ...(question.skills || [])].join(' ').toLowerCase();
+    return (section === 'all' || getQuestionSection(question) === section)
+      && (difficulty === 'all' || question.difficulty === difficulty)
+      && (priority === 'all' || question.priority === priority)
+      && (company === 'all' || question.companyId === company)
+      && terms.every(term => searchable.includes(term));
+  });
 }

@@ -8,7 +8,7 @@ import PlacePrepLogo from '../components/PlacePrepLogo';
 import campusLoginHero from '../assets/images/campus_dusk_bg.jpg';
 import { getCurrentUser, setCurrentUser, setPortalMode, setPortalRole, setGraduationBatch, findRegisteredUser, saveRegisteredUser } from '../services/storage';
 import { AuthApi } from '../services/api';
-import { INITIAL_BRANCHES } from '../data/initialAcademicRecords';
+import { SIGNUP_BRANCHES } from '../data/initialAcademicRecords';
 
 const portalOptions = [
   { id: 'institute', label: 'Institute', icon: School },
@@ -160,16 +160,15 @@ export default function AuthPortalPage({ initialPortal = 'institute', initialMod
 
   const [formData, setFormData] = useState(() => {
     const existing = typeof getCurrentUser === 'function' ? getCurrentUser() : null;
-    const existingIsOther = existing?.branch && !INITIAL_BRANCHES.slice(0, -1).includes(existing?.branch);
     return {
       fullName: existing?.name || defaultAcc.name,
       email: existing?.email || defaultAcc.email,
-      password: defaultAcc.password,
-      confirmPassword: defaultAcc.password,
+      password: initialMode === 'register' ? '' : defaultAcc.password,
+      confirmPassword: '',
       rollNumber: existing?.rollNumber || '2024/CSE/084',
       college: existing?.college || 'Indian Institute of Technology',
-      branch: existingIsOther ? 'Other' : (existing?.branch || 'Computer Science and Engineering'),
-      customBranch: existingIsOther ? existing?.branch : (existing?.customBranch || ''),
+      branch: '',
+      customBranch: '',
       batch: existing?.graduationBatch || '2026',
       department: existing?.department || 'Computer Science & Engineering',
       designation: defaultAcc.badge,
@@ -177,6 +176,13 @@ export default function AuthPortalPage({ initialPortal = 'institute', initialMod
       adminKey: '',
     };
   });
+
+  useEffect(() => {
+    if (authMode === 'register') {
+      setFormData(current => ({ ...current, password: '', confirmPassword: '' }));
+      setShowPassword(false);
+    }
+  }, [authMode]);
 
   const activePortal = useMemo(() => portalOptions.find((item) => item.id === portalBranch), [portalBranch]);
   const ActivePortalIcon = activePortal.icon;
@@ -190,8 +196,8 @@ export default function AuthPortalPage({ initialPortal = 'institute', initialMod
       setFormData((prev) => ({
         ...prev,
         email: acc.email,
-        password: acc.password,
-        confirmPassword: acc.password,
+        password: authMode === 'register' ? '' : acc.password,
+        confirmPassword: '',
         fullName: acc.name,
         designation: acc.badge,
       }));
@@ -209,8 +215,8 @@ export default function AuthPortalPage({ initialPortal = 'institute', initialMod
       setFormData((prev) => ({
         ...prev,
         email: acc.email,
-        password: acc.password,
-        confirmPassword: acc.password,
+        password: authMode === 'register' ? '' : acc.password,
+        confirmPassword: '',
         fullName: acc.name,
         designation: acc.badge,
       }));
@@ -640,7 +646,7 @@ export default function AuthPortalPage({ initialPortal = 'institute', initialMod
                         required
                       >
                         <option value="" disabled>Select your branch</option>
-                        {INITIAL_BRANCHES.map((branch) => (
+                        {SIGNUP_BRANCHES.map((branch) => (
                           <option key={branch} value={branch}>{branch}</option>
                         ))}
                       </select>
@@ -722,6 +728,7 @@ export default function AuthPortalPage({ initialPortal = 'institute', initialMod
                   <input
                     type={showPassword ? 'text' : 'password'}
                     name="password"
+                    autoComplete={authMode === 'register' ? 'new-password' : 'current-password'}
                     value={formData.password}
                     onChange={handleInputChange}
                     placeholder="Enter your password"
@@ -735,6 +742,7 @@ export default function AuthPortalPage({ initialPortal = 'institute', initialMod
                     <input
                       type={showPassword ? 'text' : 'password'}
                       name="confirmPassword"
+                      autoComplete="new-password"
                       value={formData.confirmPassword}
                       onChange={handleInputChange}
                       placeholder="Repeat your password"

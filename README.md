@@ -45,7 +45,7 @@ graph TD
   * **Styling**: Vanilla Tailwind CSS 3 with custom tokens, modern glassmorphism, and responsive breakpoints.
   * **Design System**: 13 atomic UI components in `src/components/ui/` (`Button`, `Card`, `Badge`, `Input`, `Select`, `Dialog`, `Tabs`, `ProgressBar`, `Skeleton`, `EmptyState`, `ErrorState`, `PageHeader`, `Toast`).
   * **Icons**: Lucide React.
-  * **Routing**: Hash router (`#dashboard`, `#companies`, `#company-hub`, `#drives`, `#applications`, `#dsa`, `#core-cs`, `#aptitude`, `#prep`, `#experiences`, `#ai-insights`, `#mock-interview`, `#workflow`, `#admin`, `#revision`) with deep linking and history synchronization.
+  * **Routing**: Hash router (`#dashboard`, `#companies`, `#company-hub`, `#drives`, `#applications`, `#core-cs`, `#aptitude`, `#prep`, `#experiences`, `#ai-insights`, `#mock-interview`, `#workflow`, `#admin`, `#revision`) with deep linking and history synchronization.
 * **Backend**:
   * **Language & Runtime**: Java 25.
   * **Framework**: Spring Boot 3.5.16, Spring Security, Spring Data JPA.
@@ -150,13 +150,6 @@ The Institute Portal Hackathons tab loads listings from `GET /api/opportunities/
 * **Candidate Application Lifecycle**: Personal tracking (`INTERESTED` → `APPLIED` → `ASSESSMENT` → `INTERVIEW` → `OFFER` → `REJECTED` → `WITHDRAWN`) with real-time KPI metrics and stage notes update modal.
 * **Placement-Team Round Controls**: TPO configurator for round types (Aptitude, Technical, HR), durations, venues, and cutoffs.
 
-### 3. DSA & Coding Practice Studio (`#dsa`)
-* Algorithmic coding studio organized by high-frequency interview patterns:
-  * Arrays & Hashing • Two Pointers & Sliding Window • Linked Lists
-  * Trees & Graphs • Dynamic Programming • Stacks & Queues
-* Difficulty filters, solved tracking, and active recall flag shortcuts.
-* Real code execution is disabled until a sandbox is configured. Without a runner, the UI reports that execution is unavailable; it never fabricates a passing result.
-* The editor supports Java, Python, C++, JavaScript, and SQL (SQLite). SQL interview questions can use the SQLite runner; a `WHERE`/`HAVING` starter script is provided for the HCLTECH question.
 
 ### Configure real Judge0 code execution
 
@@ -301,3 +294,23 @@ The corresponding placeholders are in `.env.example`. This template contains no 
 ## 📄 License & Attribution
 
 Developed for college campus placement preparation and student readiness assessment. Created and maintained by **Priyansh Jain** ([@Priyansh1867](https://github.com/Priyansh1867)). Grounded in authentic hiring transcripts and educational SaaS design standards.
+
+
+## Curated interview Question Bank
+
+The Institute Portal Question Bank includes 250 original practice questions: 50 each in Technical, HR, Managerial, Aptitude, and Coding. Browse by section, search terms, difficulty, and preparation priority; pagination makes every question accessible. Practice mode includes answer guidance, follow-ups, worked aptitude solutions, and coding examples with complexity and edge cases.
+
+Content is bundled in `src/data/curatedQuestionBank.json` and merged with local and backend questions through `questionBankService.js`. Backend refreshes do not remove the curated library. This library is separate from user activity and does not create practice completions or fabricated company records.
+
+Essential and High priority are editorial preparation labels, not measured ask rates. Reference links identify topic-coverage guidance from Amazon, HackerRank, and SHL; they do not assert that individual questions appeared in a particular company's interview.
+
+Validate with `node --test src/tests/questionBank.test.js`.
+
+
+## Interview Studio
+
+AI Mock Interview now draws Technical, HR, and Managerial rounds directly from the shared Question Bank (50 curated questions per round). Sessions support 3, 5, or 10 questions, difficulty selection, a 20-second preparation period, optional voice typing/read-aloud, local camera preview, and downloadable response reports. Question rotation prefers questions not yet reviewed on this device. Company selection provides context without claiming employer-specific question history.
+
+`POST /api/ai/interview/evaluate` requires authentication and uses a dedicated tool-free AI coach. Scores and feedback are validated before display. Failed AI requests preserve the draft and allow retry or unscored reference review. Session averages include only AI-reviewed answers; unscored practice does not create a fabricated analytics score. Camera preview is not recorded or uploaded by the app.
+
+Checks: `node --test src/tests/mockInterview.test.js src/tests/questionBank.test.js` and, from backend, `mvn -Dtest=InterviewEvaluationControllerTest test`.

@@ -2,7 +2,6 @@ import React from 'react';
 import {
   LayoutDashboard,
   Building2,
-  Code2,
   Binary,
   GraduationCap,
   HelpCircle,
@@ -49,7 +48,6 @@ export default function Sidebar({
       title: 'Prepare',
       items: [
         { id: 'companies', label: 'Company Hubs', icon: Building2 },
-        { id: 'dsa', label: 'DSA & Coding', icon: Code2, badge: 'New' },
         { id: 'core-cs', label: 'Core CS Subjects', icon: Binary },
         { id: 'aptitude', label: 'Aptitude & Reasoning', icon: BookOpen },
         { id: 'prep', label: 'Question Bank', icon: HelpCircle },

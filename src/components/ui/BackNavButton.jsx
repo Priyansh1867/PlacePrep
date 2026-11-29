@@ -17,13 +17,14 @@ export const BackNavButton = ({
   onBack,
   onNavigate,
   to,
+  fallbackRoute,
   label,
   showHomeFallback = true,
   className = '',
   currentUser: propUser = null
 }) => {
   const currentUser = propUser || (typeof getCurrentUser === 'function' ? getCurrentUser() : null);
-  const fallbackDestination = to || getRoleDefaultDashboard(currentUser);
+  const fallbackDestination = to || fallbackRoute || getRoleDefaultDashboard(currentUser);
   const defaultLabel = label || `Back to ${getRoleDefaultDashboardLabel(currentUser)}`;
 
   const handleClick = (e) => {

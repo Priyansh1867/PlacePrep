@@ -339,3 +339,14 @@ describe('User Authentication, Profile and Navigation Suite', () => {
   });
 
 });
+
+
+it('missing-control routes have Back navigation and direct-entry fallback avoids returning to the same page', async () => {
+  const { needsPageBackNavigation, getBackFallback } = await import('../utils/navigation.js');
+  for (const route of ['dashboard','classic-home','applications','selection-tracker','opportunities','off-campus','hackathons','internships']) assert.equal(needsPageBackNavigation(route), true, route);
+  assert.equal(needsPageBackNavigation('gateway'), false);
+  assert.equal(needsPageBackNavigation('mock-interview'), false);
+  assert.equal(getBackFallback('dashboard', { role: 'student' }), 'gateway');
+  assert.equal(getBackFallback('applications', { role: 'student' }), 'dashboard');
+  assert.equal(getBackFallback('institute-portal', { role: 'hod' }), 'gateway');
+});

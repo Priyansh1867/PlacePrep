@@ -1,1076 +1,227 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { 
-  Bot, 
-  Sparkles, 
-  Send, 
-  Mic, 
-  MicOff, 
-  Award, 
-  CheckCircle2, 
-  AlertCircle, 
-  ArrowRight, 
-  RotateCcw, 
-  Building2, 
-  Layers, 
-  HelpCircle,
-  ThumbsUp,
-  ThumbsDown,
-  ShieldCheck,
-  ChevronRight,
-  ChevronLeft,
-  Code2,
-  Database,
-  Terminal,
-  UserCheck,
-  Binary,
-  Clock,
-  History,
-  X,
-  RefreshCw,
-  BookOpen
-} from 'lucide-react';
-import { 
-  getCompanies, 
-  getCurrentUser
-} from '../services/storage';
-import { 
-  INTERVIEW_CATEGORIES,
-  INTERVIEW_DIFFICULTIES,
-  SUGGESTED_SKILLS,
-  generateAiInterviewQuestions,
-  evaluateAiInterviewAnswer,
-  getCuratedFallbackQuestions,
-  saveCompletedInterviewSession,
-  loadInterviewHistory
-} from '../services/aiInterviewService';
+import BackNavButton from '../components/ui/BackNavButton';
+import React, { useEffect, useRef, useState } from 'react';
+import { Bot, ArrowRight, ArrowLeft, Check, Clock, Mic, MicOff, Volume2, Video, VideoOff, ShieldCheck, Code2, Users, Briefcase, Send, RotateCcw, Download, CheckCircle2, Loader2 } from 'lucide-react';
+import { getCompanies, getCurrentUser, saveMockSession } from '../services/storage';
+import { CompanyApi, MockSessionApi, QuestionApi, getAuthToken } from '../services/api';
+import { getQuestionBank } from '../services/questionBankService';
+import { INTERVIEW_ROUNDS, interviewPool, selectInterviewQuestions, evaluateInterviewAnswer, summarizeInterview } from '../services/mockInterviewService';
 
-export default function MockInterviewPage({ initialCompany, initialRound, onFinish, onNavigate }) {
-  const companies = getCompanies();
+const roundIcons = { technical: Code2, hr: Users, managerial: Briefcase };
+const formatTime = seconds => `${Math.floor(seconds / 60).toString().padStart(2, '0')}:${(seconds % 60).toString().padStart(2, '0')}`;
+const seenKey = 'placeprep_mock_seen_question_ids';
+function readSeen() { try { const value = JSON.parse(localStorage.getItem(seenKey) || '[]'); return Array.isArray(value) ? value : []; } catch { return []; } }
+const control = 'w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-700 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100';
 
-  // Configuration state
-  const [selectedCategory, setSelectedCategory] = useState(() => {
-    if (initialRound === 'hr') return 'hr';
-    if (initialRound === 'dsa') return 'dsa';
-    return 'technical';
-  });
-  const [selectedDifficulty, setSelectedDifficulty] = useState('Intermediate');
-  const [selectedSkill, setSelectedSkill] = useState('');
-  const [selectedCompanyId, setSelectedCompanyId] = useState(initialCompany?.id || 'all');
-  const [questionCount, setQuestionCount] = useState(3);
-
-  // Flow states: 'CONFIG' | 'SESSION' | 'RESULTS'
-  const [flowState, setFlowState] = useState('CONFIG');
-
-  // Loading & Error states
-  const [isGeneratingQuestions, setIsGeneratingQuestions] = useState(false);
-  const [generationError, setGenerationError] = useState(null);
-  const [isEvaluating, setIsEvaluating] = useState(false);
-  const [evaluationError, setEvaluationError] = useState(null);
-
-  // Active Session state
-  const [questionsList, setQuestionsList] = useState([]);
-  const [currentQIndex, setCurrentQIndex] = useState(0);
-  const [studentAnswers, setStudentAnswers] = useState({});
-  const [questionEvaluations, setQuestionEvaluations] = useState({});
-  const [isFallbackMode, setIsFallbackMode] = useState(false);
-
-  // Voice speech state
-  const [isListening, setIsListening] = useState(false);
+export default function MockInterviewPage({ initialCompany, initialRound, onFinish, onBack, onNavigate }) {
+  const [bank, setBank] = useState(() => getQuestionBank());
+  const [companies, setCompanies] = useState(() => getCompanies());
+  const [companyId, setCompanyId] = useState(initialCompany?.id || 'general');
+  const [round, setRound] = useState(INTERVIEW_ROUNDS.some(item => item.id === initialRound) ? initialRound : 'technical');
+  const [difficulty, setDifficulty] = useState('all');
+  const [count, setCount] = useState(5);
+  const [answerTime, setAnswerTime] = useState(120);
+  const [stage, setStage] = useState('setup');
+  const [questions, setQuestions] = useState([]);
+  const [index, setIndex] = useState(0);
+  const [phase, setPhase] = useState('prepare');
+  const [remaining, setRemaining] = useState(20);
+  const [answer, setAnswer] = useState('');
+  const [responses, setResponses] = useState([]);
+  const [evaluation, setEvaluation] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [syncStatus, setSyncStatus] = useState('');
+  const [listening, setListening] = useState(false);
+  const [mediaError, setMediaError] = useState('');
+  const [camera, setCamera] = useState(false);
+  const [speaking, setSpeaking] = useState(false);
+  const [exitPrompt, setExitPrompt] = useState(false);
+  const [exitAction, setExitAction] = useState('report');
+  const exitDialog = useRef(null);
   const recognitionRef = useRef(null);
-
-  // History state
-  const [showHistoryModal, setShowHistoryModal] = useState(false);
-  const [pastSessions, setPastSessions] = useState([]);
-  const [selectedPastSession, setSelectedPastSession] = useState(null);
+  const streamRef = useRef(null);
+  const mediaVersion = useRef(0);
+  const videoRef = useRef(null);
+  const startedAt = useRef(null);
+  const requestVersion = useRef(0);
+  const submitLock = useRef(false);
+  const sessionSaved = useRef(false);
+  const questionHeading = useRef(null);
+  const currentQuestion = questions[index];
+  const roundInfo = INTERVIEW_ROUNDS.find(item => item.id === round);
+  const pool = interviewPool(bank, round, difficulty);
+  const selectedCompany = companies.find(item => item.id === companyId) || (initialCompany?.id === companyId ? initialCompany : null);
+  const companyName = selectedCompany?.name || 'General interview practice';
+  const report = summarizeInterview(responses);
+  const wordCount = answer.trim().split(/\s+/).filter(Boolean).length;
+  const speechAvailable = typeof window !== 'undefined' && !!(window.SpeechRecognition || window.webkitSpeechRecognition);
 
   useEffect(() => {
-    loadInterviewHistory().then(sessions => {
-      if (Array.isArray(sessions)) setPastSessions(sessions);
-    });
+    let active = true;
+    QuestionApi.getAll().then(rows => { if (active && Array.isArray(rows)) setBank(getQuestionBank(rows)); }).catch(() => {});
+    CompanyApi.getAll().then(rows => { if (active && Array.isArray(rows)) setCompanies(rows); }).catch(() => {});
+    return () => { active = false; };
   }, []);
+  useEffect(() => {
+    if (stage !== 'interview' || phase === 'review') return;
+    const deadline = Date.now() + (phase === 'prepare' ? 20 : answerTime) * 1000;
+    const tick = () => {
+      const value = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
+      setRemaining(value);
+      if (!value && phase === 'prepare') setPhase('answer');
+    };
+    tick();
+    const timer = setInterval(tick, 250);
+    return () => clearInterval(timer);
+  }, [stage, phase, index, answerTime]);
+  useEffect(() => {
+    if (camera && videoRef.current) videoRef.current.srcObject = streamRef.current;
+  }, [camera, stage]);
+  useEffect(() => {
+    if (stage === 'interview') questionHeading.current?.focus();
+  }, [stage, index]);
+  useEffect(() => () => {
+    requestVersion.current++; mediaVersion.current++;
+    recognitionRef.current?.abort();
+    streamRef.current?.getTracks().forEach(track => track.stop());
+    window.speechSynthesis?.cancel();
+  }, []);
+  useEffect(() => {
+    if (stage !== 'interview') return;
+    const warn = event => { event.preventDefault(); event.returnValue = ''; };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [stage]);
 
-  const selectedCompany = companies.find(c => c.id === selectedCompanyId);
+  useEffect(() => { if (exitPrompt) exitDialog.current?.showModal(); }, [exitPrompt]);
 
-  // -------------------------------------------------------------
-  // 1. START INTERVIEW
-  // -------------------------------------------------------------
-  const handleStartInterview = async (forceFallback = false) => {
-    setIsGeneratingQuestions(true);
-    setGenerationError(null);
-    setIsFallbackMode(false);
-
+  const stopVoice = () => { recognitionRef.current?.abort(); recognitionRef.current = null; setListening(false); window.speechSynthesis?.cancel(); setSpeaking(false); };
+  const stopCamera = () => { mediaVersion.current++; streamRef.current?.getTracks().forEach(track => track.stop()); streamRef.current = null; setCamera(false); };
+  const startInterview = () => {
+    const picked = selectInterviewQuestions(bank, { round, difficulty, count, seenIds: readSeen() });
+    if (!picked.length) { setError('No questions match this round and difficulty. Choose another difficulty.'); return; }
+    setQuestions(picked); setIndex(0); setAnswer(''); setResponses([]); setEvaluation(null); setError(''); setSyncStatus(''); setPhase('prepare'); setStage('interview');
+    startedAt.current = Date.now(); sessionSaved.current = false;
+  };
+  const markSeen = id => { try { localStorage.setItem(seenKey, JSON.stringify([...new Set([...readSeen(), id])].slice(-500))); } catch { /* Practice still works without local storage. */ } };
+  const submitAnswer = async () => {
+    if (!answer.trim() || submitLock.current || phase !== 'answer') return;
+    submitLock.current = true; setBusy(true); setError(''); stopVoice();
+    const version = ++requestVersion.current;
     try {
-      if (forceFallback) {
-        const fallbackQs = await getCuratedFallbackQuestions({
-          category: selectedCategory,
-          difficulty: selectedDifficulty,
-          count: questionCount
-        });
-        setQuestionsList(fallbackQs);
-        setIsFallbackMode(true);
-      } else {
-        const generatedQs = await generateAiInterviewQuestions({
-          category: selectedCategory,
-          difficulty: selectedDifficulty,
-          technology: selectedSkill,
-          companyName: selectedCompany?.name || '',
-          count: questionCount
-        });
-        setQuestionsList(generatedQs);
-      }
-
-      setCurrentQIndex(0);
-      setStudentAnswers({});
-      setQuestionEvaluations({});
-      setFlowState('SESSION');
-    } catch (err) {
-      console.warn('AI question generation error, automatically using verified question pool:', err);
-      try {
-        const fallbackQs = await getCuratedFallbackQuestions({
-          category: selectedCategory,
-          difficulty: selectedDifficulty,
-          count: questionCount
-        });
-        setQuestionsList(fallbackQs);
-        setIsFallbackMode(true);
-        setCurrentQIndex(0);
-        setStudentAnswers({});
-        setQuestionEvaluations({});
-        setFlowState('SESSION');
-      } catch (fallbackErr) {
-        setGenerationError(err.message || 'Unable to generate interview questions via PlacePrep AI.');
-      }
-    } finally {
-      setIsGeneratingQuestions(false);
-    }
+      const result = await evaluateInterviewAnswer(currentQuestion, answer.trim());
+      if (version !== requestVersion.current) return;
+      setEvaluation(result); setPhase('review'); markSeen(currentQuestion.id);
+      setResponses(previous => [...previous, { questionId: currentQuestion.id, question: currentQuestion.question, section: currentQuestion.section, answer: answer.trim(), evaluation: result, skipped: false }]);
+    } catch (failure) {
+      if (version === requestVersion.current) setError(failure.status === 401 ? 'Sign in to use AI review. Your answer is kept. You can continue with reference review below.' : (failure.message || 'AI review is unavailable. Retry or continue with reference review.'));
+    } finally { if (version === requestVersion.current) { setBusy(false); submitLock.current = false; } }
   };
-
-  // -------------------------------------------------------------
-  // 2. SUBMIT ANSWER FOR EVALUATION
-  // -------------------------------------------------------------
-  const currentQuestion = questionsList[currentQIndex] || null;
-  const currentAnswer = currentQuestion ? (studentAnswers[currentQuestion.id] || '') : '';
-  const currentEvaluation = currentQuestion ? questionEvaluations[currentQuestion.id] : null;
-
-  const handleAnswerChange = (val) => {
-    if (!currentQuestion) return;
-    setStudentAnswers(prev => ({
-      ...prev,
-      [currentQuestion.id]: val
-    }));
+  const referenceReview = () => {
+    stopVoice(); setEvaluation(null); setError(''); setPhase('review'); markSeen(currentQuestion.id);
+    setResponses(previous => [...previous, { questionId: currentQuestion.id, question: currentQuestion.question, section: currentQuestion.section, answer: answer.trim(), evaluation: null, skipped: !answer.trim() }]);
   };
-
-  const handleEvaluateAnswer = async () => {
-    if (!currentQuestion || !currentAnswer.trim()) return;
-
-    setIsEvaluating(true);
-    setEvaluationError(null);
-
+  const complete = async () => {
+    requestVersion.current++; submitLock.current = false; setBusy(false);
+    stopVoice(); stopCamera(); setStage('complete');
+    if (sessionSaved.current) return;
+    sessionSaved.current = true;
+    const summary = summarizeInterview(responses);
+    if (!summary.evaluated) { setSyncStatus('Reference review completed. No AI score was generated; download your practice report below.'); return; }
+    const session = { companyId, companyName, round: `${round.toUpperCase()} Interview`, date: new Date().toLocaleDateString('en-CA'), score: summary.overall, correctness: summary.correctness, clarity: summary.clarity, structure: summary.structure, questionsAnswered: summary.answered, feedbackSummary: `AI reviewed ${summary.evaluated} of ${questions.length} questions. Score averages AI-reviewed answers only. ${summary.skipped} skipped.`, responses, durationSeconds: Math.round((Date.now() - startedAt.current) / 1000) };
+    saveMockSession(session);
+    if (!getCurrentUser() || !getAuthToken()) { setSyncStatus('AI-reviewed results saved on this device.'); return; }
+    try { await MockSessionApi.saveSession(session); setSyncStatus('AI-reviewed results saved to your profile and this device.'); }
+    catch { setSyncStatus('Results saved on this device. Profile sync was unavailable.'); }
+  };
+  const next = () => {
+    if (index === questions.length - 1) { complete(); return; }
+    stopVoice(); setIndex(value => value + 1); setAnswer(''); setEvaluation(null); setError(''); setPhase('prepare');
+  };
+  const toggleCamera = async () => {
+    setMediaError('');
+    if (camera) { stopCamera(); return; }
+    const version = ++mediaVersion.current;
     try {
-      const evaluation = await evaluateAiInterviewAnswer({
-        question: currentQuestion,
-        studentAnswer: currentAnswer,
-        category: selectedCategory,
-        difficulty: selectedDifficulty
-      });
-
-      setQuestionEvaluations(prev => ({
-        ...prev,
-        [currentQuestion.id]: evaluation
-      }));
-    } catch (err) {
-      console.warn('AI evaluation error:', err);
-      setEvaluationError(err.message || 'Failed to evaluate answer with AI. Please retry.');
-    } finally {
-      setIsEvaluating(false);
-    }
+      if (!navigator.mediaDevices?.getUserMedia) throw new Error('Camera preview is unavailable in this browser.');
+      const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+      if (version !== mediaVersion.current) { stream.getTracks().forEach(track => track.stop()); return; }
+      streamRef.current = stream; setCamera(true);
+    } catch { setMediaError('Camera preview could not start. Check browser permission, or continue without it.'); }
   };
-
-  // -------------------------------------------------------------
-  // 3. NAVIGATION & SESSION COMPLETION
-  // -------------------------------------------------------------
-  const handleNext = () => {
-    if (currentQIndex < questionsList.length - 1) {
-      setCurrentQIndex(prev => prev + 1);
-      setEvaluationError(null);
-    } else {
-      finishInterviewSession();
-    }
+  const toggleMic = () => {
+    setMediaError('');
+    if (listening) { recognitionRef.current?.stop(); return; }
+    if (!speechAvailable) { setMediaError('Voice typing is unavailable in this browser. Please type your answer.'); return; }
+    window.speechSynthesis?.cancel(); setSpeaking(false);
+    const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    const recognition = new Recognition(); recognitionRef.current = recognition;
+    recognition.continuous = true; recognition.interimResults = false; recognition.lang = 'en-IN';
+    recognition.onresult = event => { if (recognitionRef.current !== recognition) return; let text = ''; for (let i = event.resultIndex; i < event.results.length; i++) if (event.results[i].isFinal) text += event.results[i][0].transcript + ' '; setAnswer(previous => `${previous} ${text}`.trim().slice(0,12000)); };
+    recognition.onerror = () => { setListening(false); setMediaError('Voice input stopped. Check microphone permission or type your answer.'); };
+    recognition.onend = () => { setListening(false); recognitionRef.current = null; };
+    try { recognition.start(); setListening(true); } catch { setMediaError('Unable to start microphone. You can type your answer.'); }
   };
-
-  const handlePrev = () => {
-    if (currentQIndex > 0) {
-      setCurrentQIndex(prev => prev - 1);
-      setEvaluationError(null);
-    }
+  const readQuestion = () => {
+    if (!window.speechSynthesis) { setMediaError('Read aloud is unavailable in this browser.'); return; }
+    if (speaking) { window.speechSynthesis.cancel(); setSpeaking(false); return; }
+    recognitionRef.current?.stop();
+    const speech = new SpeechSynthesisUtterance(currentQuestion.question); speech.lang = 'en-IN'; speech.rate = 0.95;
+    speech.onend = () => setSpeaking(false); speech.onerror = () => setSpeaking(false);
+    window.speechSynthesis.speak(speech); setSpeaking(true);
   };
-
-  const finishInterviewSession = async () => {
-    // Calculate aggregate scores
-    const evalValues = Object.values(questionEvaluations);
-    const answeredCount = evalValues.length;
-
-    const avgOverall = answeredCount > 0
-      ? Math.round(evalValues.reduce((acc, curr) => acc + (curr.overallScore || 0), 0) / answeredCount)
-      : 0;
-    const avgCorrectness = answeredCount > 0
-      ? Math.round(evalValues.reduce((acc, curr) => acc + (curr.correctnessScore || 0), 0) / answeredCount)
-      : 0;
-    const avgClarity = answeredCount > 0
-      ? Math.round(evalValues.reduce((acc, curr) => acc + (curr.clarityScore || 0), 0) / answeredCount)
-      : 0;
-    const avgStructure = answeredCount > 0
-      ? Math.round(evalValues.reduce((acc, curr) => acc + (curr.structureScore || 0), 0) / answeredCount)
-      : 0;
-
-    const catObj = INTERVIEW_CATEGORIES.find(c => c.id === selectedCategory);
-    const roundTitle = catObj?.label || 'Technical Interview';
-
-    const newSession = {
-      id: `session-${Date.now()}`,
-      sessionId: `mock-${Date.now()}`,
-      companyId: selectedCompany?.id || 'GENERAL',
-      companyName: selectedCompany?.name || 'General Tech Panel',
-      round: roundTitle,
-      category: selectedCategory,
-      difficulty: selectedDifficulty,
-      technology: selectedSkill || 'General',
-      date: new Date().toISOString().split('T')[0],
-      score: avgOverall,
-      correctness: avgCorrectness,
-      clarity: avgClarity,
-      structure: avgStructure,
-      questionsAnswered: answeredCount,
-      totalQuestions: questionsList.length,
-      feedbackSummary: `Completed ${roundTitle} (${selectedDifficulty}) with ${avgOverall}% average score across ${answeredCount} answered question(s).`,
-      evaluations: questionsList.map(q => ({
-        question: q.question,
-        category: q.category,
-        answer: studentAnswers[q.id] || '(No response provided)',
-        evaluation: questionEvaluations[q.id] || null
-      }))
-    };
-
-    try {
-      const updatedHistory = await saveCompletedInterviewSession(newSession);
-      if (Array.isArray(updatedHistory)) setPastSessions(updatedHistory);
-    } catch (err) {
-      console.warn('Failed to save session:', err);
-    }
-
-    setFlowState('RESULTS');
-    if (onFinish) onFinish(newSession);
+  const goBack = () => {
+    if (onBack) onBack('institute-portal');
+    else if (onFinish) onFinish();
+    else if (onNavigate) onNavigate('institute-portal');
+    else window.location.hash = '#institute-portal';
   };
-
-  // -------------------------------------------------------------
-  // 4. SPEECH RECOGNITION (WEB SPEECH API)
-  // -------------------------------------------------------------
-  const toggleSpeechRecognition = () => {
-    if (!('webkitSpeechRecognition' in window || 'SpeechRecognition' in window)) {
-      alert('Speech recognition is not supported in this browser. Please type your answer.');
-      return;
-    }
-
-    if (isListening && recognitionRef.current) {
-      recognitionRef.current.stop();
-      setIsListening(false);
-      return;
-    }
-
-    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-    const recognition = new SpeechRecognition();
-    recognition.continuous = true;
-    recognition.interimResults = false;
-    recognition.lang = 'en-US';
-
-    recognition.onresult = (event) => {
-      let transcript = '';
-      for (let i = event.resultIndex; i < event.results.length; i++) {
-        transcript += event.results[i][0].transcript + ' ';
-      }
-      if (currentQuestion) {
-        setStudentAnswers(prev => ({
-          ...prev,
-          [currentQuestion.id]: (prev[currentQuestion.id] || '') + transcript
-        }));
-      }
-    };
-
-    recognition.onerror = () => {
-      setIsListening(false);
-    };
-
-    recognition.onend = () => {
-      setIsListening(false);
-    };
-
-    recognitionRef.current = recognition;
-    recognition.start();
-    setIsListening(true);
+  const requestBack = () => {
+    if (stage === 'interview') { setExitAction('back'); setExitPrompt(true); }
+    else { stopVoice(); stopCamera(); goBack(); }
   };
-
-  // Helper for Category Icons
-  const getCategoryIcon = (iconName) => {
-    switch (iconName) {
-      case 'UserCheck': return <UserCheck className="w-5 h-5" />;
-      case 'Binary': return <Binary className="w-5 h-5" />;
-      case 'Terminal': return <Terminal className="w-5 h-5" />;
-      case 'Layers': return <Layers className="w-5 h-5" />;
-      case 'Database': return <Database className="w-5 h-5" />;
-      default: return <Code2 className="w-5 h-5" />;
-    }
+  const downloadReport = () => {
+    const lines = ['PlacePrep Interview Studio', `${companyName} · ${roundInfo.title}`, `AI-reviewed: ${report.evaluated}/${questions.length}. Overall: ${report.overall ?? 'Not scored'}`, '', ...responses.flatMap((row, i) => [`${i+1}. ${row.question}`, `Your answer: ${row.answer || '(Skipped)'}`, row.evaluation ? `AI feedback (${row.evaluation.overall}/100): ${row.evaluation.feedback}\nImprove: ${row.evaluation.improvements.join('; ')}` : 'Reference review only; no AI score.', ''])];
+    const url = URL.createObjectURL(new Blob([lines.join('\n')], { type: 'text/plain;charset=utf-8' }));
+    const link = document.createElement('a'); link.href=url; link.download='placeprep-interview-report.txt'; link.click(); setTimeout(() => URL.revokeObjectURL(url),1000);
   };
-
-  // -------------------------------------------------------------
-  // RENDER: 1. CONFIGURATION VIEW
-  // -------------------------------------------------------------
-  if (flowState === 'CONFIG') {
-    return (
-      <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8 animate-in fade-in duration-150">
-        
-        {/* Header Banner */}
-        <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-slate-900 via-indigo-950 to-slate-900 p-6 sm:p-8 text-white border border-indigo-900/40 shadow-xl">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-6 relative z-10">
-            <div>
-              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-indigo-500/20 border border-indigo-400/30 text-indigo-300 text-xs font-bold uppercase tracking-wider mb-3">
-                <Bot className="w-3.5 h-3.5" />
-                <span>PlacePrep AI Mock Interview Coach</span>
-              </div>
-              <h1 className="text-2xl sm:text-4xl font-black tracking-tight text-white">
-                Simulated AI Technical & HR Interviews
-              </h1>
-              <p className="text-xs sm:text-sm text-indigo-200 mt-2 max-w-2xl leading-relaxed">
-                Practice realistic company interview scenarios. Get real-time AI evaluation on technical depth, communication clarity, conceptual gaps, and structured benchmark answers.
-              </p>
-            </div>
-
-            <div className="flex sm:flex-col items-center sm:items-end gap-2.5 shrink-0">
-              <button
-                type="button"
-                onClick={() => setShowHistoryModal(true)}
-                className="px-4 py-2.5 rounded-2xl bg-white/10 hover:bg-white/20 text-white font-bold text-xs border border-white/20 shadow-sm transition flex items-center gap-2 cursor-pointer"
-              >
-                <History className="w-4 h-4 text-indigo-300" />
-                <span>Past Attempts ({pastSessions.length})</span>
-              </button>
-            </div>
-          </div>
-        </div>
-
-        {/* Error Alert if generation failed */}
-        {generationError && (
-          <div className="p-5 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-xs space-y-3">
-            <div className="flex items-start gap-3">
-              <AlertCircle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
-              <div className="space-y-1">
-                <h4 className="font-bold text-rose-900">AI Interview Connection Issue</h4>
-                <p>{generationError}</p>
-                <p className="text-[11px] text-rose-600">
-                  You can retry or continue with our verified Question Bank question pool to practice immediately.
-                </p>
-              </div>
-            </div>
-            <div className="flex items-center gap-3 pt-2">
-              <button
-                type="button"
-                onClick={() => handleStartInterview(false)}
-                className="px-3.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs shadow-xs transition flex items-center gap-1.5"
-              >
-                <RefreshCw className="w-3.5 h-3.5" />
-                <span>Retry AI Generation</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => handleStartInterview(true)}
-                className="px-3.5 py-1.5 rounded-xl bg-white hover:bg-rose-100 text-rose-700 font-bold text-xs border border-rose-300 transition flex items-center gap-1.5"
-              >
-                <BookOpen className="w-3.5 h-3.5" />
-                <span>Use Question Bank Fallback</span>
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* Configuration Form */}
-        <div className="bg-white rounded-3xl border border-slate-200 p-6 sm:p-8 shadow-sm space-y-8">
-          
-          {/* Step 1: Select Category */}
-          <div className="space-y-3">
-            <label className="block text-xs font-bold text-slate-400 uppercase tracking-wider">
-              1. Select Interview Category <span className="text-rose-500">*</span>
-            </label>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
-              {INTERVIEW_CATEGORIES.map(cat => {
-                const isSelected = selectedCategory === cat.id;
-                return (
-                  <button
-                    key={cat.id}
-                    type="button"
-                    onClick={() => setSelectedCategory(cat.id)}
-                    className={`p-4 rounded-2xl border text-left transition-all flex flex-col justify-between cursor-pointer ${
-                      isSelected
-                        ? 'border-indigo-600 bg-indigo-50/50 shadow-xs ring-2 ring-indigo-500/20'
-                        : 'border-slate-200 hover:border-slate-300 hover:bg-slate-50/50 bg-white'
-                    }`}
-                  >
-                    <div className="flex items-center gap-3 mb-2">
-                      <div className={`p-2 rounded-xl shrink-0 ${
-                        isSelected ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-700'
-                      }`}>
-                        {getCategoryIcon(cat.icon)}
-                      </div>
-                      <h3 className={`font-bold text-sm ${isSelected ? 'text-indigo-950' : 'text-slate-900'}`}>
-                        {cat.label}
-                      </h3>
-                    </div>
-                    <p className="text-xs text-slate-500 leading-relaxed mt-1">
-                      {cat.desc}
-                    </p>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Step 2: Select Difficulty */}
-          <div className="space-y-3">
-            <label className="block text-xs font-bold text-slate-400 uppercase tracking-wider">
-              2. Select Difficulty Level <span className="text-rose-500">*</span>
-            </label>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
-              {INTERVIEW_DIFFICULTIES.map(diff => {
-                const isSelected = selectedDifficulty === diff.id;
-                return (
-                  <button
-                    key={diff.id}
-                    type="button"
-                    onClick={() => setSelectedDifficulty(diff.id)}
-                    className={`p-4 rounded-2xl border text-left transition-all cursor-pointer ${
-                      isSelected
-                        ? 'border-indigo-600 bg-indigo-50/50 shadow-xs ring-2 ring-indigo-500/20'
-                        : 'border-slate-200 hover:border-slate-300 hover:bg-slate-50/50 bg-white'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between mb-1">
-                      <h4 className={`font-bold text-sm ${isSelected ? 'text-indigo-950' : 'text-slate-900'}`}>
-                        {diff.label}
-                      </h4>
-                      <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
-                        diff.id === 'Beginner' ? 'bg-emerald-100 text-emerald-800' :
-                        diff.id === 'Intermediate' ? 'bg-amber-100 text-amber-800' :
-                        'bg-rose-100 text-rose-800'
-                      }`}>
-                        {diff.id}
-                      </span>
-                    </div>
-                    <p className="text-xs text-slate-500 leading-relaxed">
-                      {diff.desc}
-                    </p>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Step 3: Technology / Skill & Target Company */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6 pt-2 border-t border-slate-100">
-            {/* Preferred Tech/Skill */}
-            <div className="space-y-3">
-              <label className="block text-xs font-bold text-slate-400 uppercase tracking-wider">
-                3. Focus Skill or Technology (Optional)
-              </label>
-              <input
-                type="text"
-                placeholder="e.g. React, Spring Boot, SQL, Python, System Design"
-                value={selectedSkill}
-                onChange={(e) => setSelectedSkill(e.target.value)}
-                className="w-full px-4 py-2.5 rounded-xl border border-slate-200 text-xs text-slate-800 focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500"
-              />
-              <div className="flex flex-wrap gap-1.5 pt-1">
-                {SUGGESTED_SKILLS.slice(0, 8).map(sk => (
-                  <button
-                    key={sk}
-                    type="button"
-                    onClick={() => setSelectedSkill(sk)}
-                    className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer ${
-                      selectedSkill === sk
-                        ? 'bg-indigo-600 text-white'
-                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                    }`}
-                  >
-                    {sk}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Target Company */}
-            <div className="space-y-3">
-              <label className="block text-xs font-bold text-slate-400 uppercase tracking-wider">
-                4. Target Company Profile (Optional)
-              </label>
-              <select
-                value={selectedCompanyId}
-                onChange={(e) => setSelectedCompanyId(e.target.value)}
-                className="w-full px-4 py-2.5 rounded-xl border border-slate-200 text-xs text-slate-800 focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 bg-white"
-              >
-                <option value="all">General Industry Benchmark Panel</option>
-                {companies.map(c => (
-                  <option key={c.id} value={c.id}>{c.name}</option>
-                ))}
-              </select>
-              <div className="flex items-center justify-between text-xs text-slate-500 pt-2">
-                <span>Number of Questions:</span>
-                <div className="flex items-center gap-1.5">
-                  {[3, 4, 5].map(cnt => (
-                    <button
-                      key={cnt}
-                      type="button"
-                      onClick={() => setQuestionCount(cnt)}
-                      className={`w-7 h-7 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                        questionCount === cnt
-                          ? 'bg-indigo-600 text-white shadow-xs'
-                          : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                      }`}
-                    >
-                      {cnt}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* Launch Button */}
-          <div className="pt-4 border-t border-slate-100 flex items-center justify-between">
-            <span className="text-xs text-slate-500">
-              Session length: ~{questionCount * 3} minutes • AI Evaluation generated per question
-            </span>
-            <button
-              type="button"
-              disabled={isGeneratingQuestions}
-              onClick={() => handleStartInterview(false)}
-              className="px-6 py-3 rounded-2xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-bold text-sm shadow-md transition flex items-center gap-2 cursor-pointer"
-            >
-              {isGeneratingQuestions ? (
-                <>
-                  <RefreshCw className="w-4 h-4 animate-spin" />
-                  <span>Synthesizing Questions with AI...</span>
-                </>
-              ) : (
-                <>
-                  <Sparkles className="w-4 h-4" />
-                  <span>Launch AI Interview Session</span>
-                  <ArrowRight className="w-4 h-4" />
-                </>
-              )}
-            </button>
-          </div>
-
-        </div>
-
-        {/* History Modal */}
-        {showHistoryModal && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
-            <div className="bg-white rounded-3xl max-w-2xl w-full max-h-[85vh] overflow-hidden flex flex-col shadow-2xl border border-slate-200 animate-in zoom-in-95 duration-150">
-              <div className="p-6 border-b border-slate-100 flex items-center justify-between">
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center">
-                    <History className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <h3 className="font-black text-slate-900 text-lg">Past Mock Interview Sessions</h3>
-                    <p className="text-xs text-slate-500">Review your past scores, feedback summaries, and improvements.</p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowHistoryModal(false);
-                    setSelectedPastSession(null);
-                  }}
-                  className="p-2 rounded-xl text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
-
-              <div className="p-6 overflow-y-auto space-y-3.5 flex-1 text-xs">
-                {pastSessions.length === 0 ? (
-                  <div className="py-12 text-center text-slate-400 space-y-2">
-                    <Bot className="w-10 h-10 mx-auto text-slate-300" />
-                    <p className="font-bold text-slate-600">No mock interview attempts recorded yet.</p>
-                    <p className="text-[11px]">Configure and launch your first AI interview above!</p>
-                  </div>
-                ) : (
-                  pastSessions.map((sess, idx) => (
-                    <div
-                      key={sess.id || idx}
-                      className="p-4 rounded-2xl border border-slate-200 hover:border-indigo-200 hover:bg-indigo-50/30 transition space-y-2 bg-slate-50/50"
-                    >
-                      <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-2">
-                          <span className="font-bold text-slate-900 text-sm">{sess.round || sess.category || 'Interview'}</span>
-                          <span className="px-2 py-0.5 rounded bg-indigo-100 text-indigo-800 font-semibold text-[10px] uppercase">
-                            {sess.companyName || 'General'}
-                          </span>
-                        </div>
-                        <span className="px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800 font-black text-xs">
-                          {sess.score || 0}% Score
-                        </span>
-                      </div>
-                      <p className="text-slate-600 leading-relaxed">
-                        {sess.feedbackSummary || 'Mock session recorded successfully.'}
-                      </p>
-                      <div className="flex items-center justify-between text-[11px] text-slate-400 pt-1 border-t border-slate-100">
-                        <span>Date: {sess.date || 'Recent'}</span>
-                        <span>Questions Answered: {sess.questionsAnswered || sess.totalQuestions || 3}</span>
-                      </div>
-                    </div>
-                  ))
-                )}
-              </div>
-            </div>
-          </div>
-        )}
-
-      </div>
-    );
-  }
-
-  // -------------------------------------------------------------
-  // RENDER: 2. ACTIVE INTERVIEW SESSION
-  // -------------------------------------------------------------
-  if (flowState === 'SESSION') {
-    const isLastQuestion = currentQIndex === questionsList.length - 1;
-    const isAnswerEvaluated = Boolean(currentEvaluation);
-
-    return (
-      <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6 animate-in fade-in duration-150">
-        
-        {/* Top Session Status Bar */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 rounded-2xl bg-white border border-slate-200 shadow-xs">
-          <div className="flex items-center gap-3">
-            <span className="px-3 py-1 rounded-full bg-indigo-100 text-indigo-800 text-xs font-black uppercase tracking-wider">
-              {selectedCategory.toUpperCase()} INTERVIEW
-            </span>
-            <span className="px-2.5 py-1 rounded-full bg-slate-100 text-slate-700 text-xs font-bold">
-              {selectedDifficulty}
-            </span>
-            {isFallbackMode && (
-              <span className="px-2 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200 text-[10px] font-bold">
-                Question Bank Fallback Mode
-              </span>
-            )}
-          </div>
-
-          <div className="flex items-center gap-3 justify-between sm:justify-end">
-            <div className="text-right">
-              <span className="text-xs font-extrabold text-slate-900">
-                Question {currentQIndex + 1} of {questionsList.length}
-              </span>
-              <div className="w-32 h-1.5 bg-slate-100 rounded-full mt-1 overflow-hidden">
-                <div 
-                  className="h-full bg-indigo-600 transition-all duration-300"
-                  style={{ width: `${((currentQIndex + 1) / questionsList.length) * 100}%` }}
-                />
-              </div>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => {
-                if (window.confirm('Are you sure you want to exit this interview session? Your answers will not be saved.')) {
-                  setFlowState('CONFIG');
-                }
-              }}
-              className="text-xs text-slate-400 hover:text-rose-600 font-bold ml-2 transition"
-            >
-              Exit
-            </button>
-          </div>
-        </div>
-
-        {/* Current Question Statement Card */}
-        <div className="p-6 sm:p-8 rounded-3xl bg-white border border-slate-200 shadow-sm space-y-4">
-          <div className="flex items-center gap-2 text-xs text-slate-400 font-semibold uppercase tracking-wider">
-            <Bot className="w-4 h-4 text-indigo-600" />
-            <span>Interviewer Prompt #{currentQIndex + 1}</span>
-          </div>
-
-          <h2 className="text-xl sm:text-2xl font-black text-slate-900 leading-snug">
-            {currentQuestion?.question}
-          </h2>
-
-          {/* Expected concepts / skills tags */}
-          {currentQuestion?.expectedConcepts && currentQuestion.expectedConcepts.length > 0 && (
-            <div className="flex flex-wrap items-center gap-1.5 pt-2">
-              <span className="text-[11px] font-bold text-slate-400 uppercase mr-1">Focus Areas:</span>
-              {currentQuestion.expectedConcepts.map((c, i) => (
-                <span
-                  key={i}
-                  className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 text-xs font-medium"
-                >
-                  {c}
-                </span>
-              ))}
-            </div>
-          )}
-        </div>
-
-        {/* Answer Submission Box */}
-        <div className="p-6 sm:p-8 rounded-3xl bg-white border border-slate-200 shadow-sm space-y-4">
-          <div className="flex items-center justify-between">
-            <label className="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center gap-2">
-              <span>Your Interview Response</span>
-              <span className="text-[11px] text-slate-400 font-normal">
-                ({currentAnswer.trim().split(/\s+/).filter(Boolean).length} words • {currentAnswer.length} chars)
-              </span>
-            </label>
-
-            <button
-              type="button"
-              onClick={toggleSpeechRecognition}
-              className={`px-3 py-1.5 rounded-xl font-bold text-xs flex items-center gap-1.5 transition cursor-pointer ${
-                isListening
-                  ? 'bg-rose-500 text-white animate-pulse'
-                  : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-              }`}
-              title="Dictate with voice"
-            >
-              {isListening ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
-              <span>{isListening ? 'Listening...' : 'Voice Dictation'}</span>
-            </button>
-          </div>
-
-          <textarea
-            rows={7}
-            placeholder={
-              selectedCategory === 'hr'
-                ? "Describe your experience using the STAR method: Situation, Task, Action, and the quantifiable Result..."
-                : "Articulate your technical approach, core concepts, complexity analysis, and edge cases here..."
-            }
-            value={currentAnswer}
-            onChange={(e) => handleAnswerChange(e.target.value)}
-            disabled={isEvaluating}
-            className="w-full p-4 rounded-2xl border border-slate-200 text-xs sm:text-sm text-slate-900 focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 leading-relaxed font-sans placeholder:text-slate-400"
-          />
-
-          {/* Action Bar */}
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
-            <button
-              type="button"
-              onClick={() => handleAnswerChange('')}
-              disabled={isEvaluating || !currentAnswer}
-              className="text-xs text-slate-400 hover:text-slate-600 font-semibold disabled:opacity-30"
-            >
-              Clear Response
-            </button>
-
-            <button
-              type="button"
-              disabled={isEvaluating || !currentAnswer.trim()}
-              onClick={handleEvaluateAnswer}
-              className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white font-bold text-xs shadow-md transition flex items-center gap-2 cursor-pointer"
-            >
-              {isEvaluating ? (
-                <>
-                  <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                  <span>PlacePrep AI is Evaluating...</span>
-                </>
-              ) : (
-                <>
-                  <Send className="w-3.5 h-3.5" />
-                  <span>{isAnswerEvaluated ? 'Re-Evaluate Answer with AI' : 'Submit for AI Evaluation'}</span>
-                </>
-              )}
-            </button>
-          </div>
-
-          {/* Evaluation Error */}
-          {evaluationError && (
-            <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2">
-                <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
-                <span>{evaluationError}</span>
-              </div>
-              <button
-                type="button"
-                onClick={handleEvaluateAnswer}
-                className="px-3 py-1 rounded-lg bg-rose-600 text-white font-bold text-xs shrink-0"
-              >
-                Retry
-              </button>
-            </div>
-          )}
-        </div>
-
-        {/* AI Evaluation Card */}
-        {currentEvaluation && (
-          <div className="p-6 sm:p-8 rounded-3xl bg-gradient-to-br from-slate-900 via-indigo-950 to-slate-900 border border-indigo-900 text-white shadow-xl space-y-6 animate-in fade-in duration-200">
-            <div className="flex flex-wrap items-center justify-between gap-4 border-b border-indigo-800/40 pb-4">
-              <div className="flex items-center gap-3">
-                <div className="w-12 h-12 rounded-2xl bg-indigo-500/20 border border-indigo-400/30 flex items-center justify-center text-indigo-300 font-black text-lg">
-                  {currentEvaluation.overallScore}%
-                </div>
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className="font-black text-white text-base">PlacePrep AI Assessment</span>
-                    <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 text-[10px] font-bold">
-                      {currentEvaluation.verdict}
-                    </span>
-                  </div>
-                  <p className="text-xs text-indigo-300 mt-0.5">
-                    Evaluated against university campus benchmark standards
-                  </p>
-                </div>
-              </div>
-
-              {/* Score Badges */}
-              <div className="flex items-center gap-2 text-xs">
-                <div className="px-3 py-1.5 rounded-xl bg-white/10 border border-white/10">
-                  <span className="text-[10px] text-indigo-300 block uppercase font-bold">
-                    {selectedCategory === 'hr' ? 'Communication' : 'Correctness'}
-                  </span>
-                  <span className="font-black text-white">{currentEvaluation.correctnessScore}%</span>
-                </div>
-                <div className="px-3 py-1.5 rounded-xl bg-white/10 border border-white/10">
-                  <span className="text-[10px] text-indigo-300 block uppercase font-bold">Clarity</span>
-                  <span className="font-black text-white">{currentEvaluation.clarityScore}%</span>
-                </div>
-                <div className="px-3 py-1.5 rounded-xl bg-white/10 border border-white/10">
-                  <span className="text-[10px] text-indigo-300 block uppercase font-bold">Structure</span>
-                  <span className="font-black text-white">{currentEvaluation.structureScore}%</span>
-                </div>
-              </div>
-            </div>
-
-            {/* Technical Accuracy / Commentary */}
-            <div className="space-y-1.5">
-              <h4 className="text-xs font-bold text-indigo-300 uppercase tracking-wider flex items-center gap-1.5">
-                <ShieldCheck className="w-4 h-4 text-emerald-400" />
-                <span>Interviewer Critique & Accuracy</span>
-              </h4>
-              <p className="text-xs sm:text-sm text-indigo-100 leading-relaxed font-normal bg-white/5 p-4 rounded-2xl border border-white/10">
-                {currentEvaluation.technicalAccuracy}
-              </p>
-            </div>
-
-            {/* Strengths & Missing Concepts Grid */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {/* Strengths */}
-              <div className="p-4 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 space-y-2">
-                <h5 className="font-bold text-xs text-emerald-300 uppercase tracking-wider flex items-center gap-1.5">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                  <span>Key Strengths Identified</span>
-                </h5>
-                <ul className="space-y-1.5 text-xs text-emerald-100">
-                  {currentEvaluation.strengths?.map((st, i) => (
-                    <li key={i} className="flex items-start gap-2">
-                      <span className="text-emerald-400 font-bold">•</span>
-                      <span>{st}</span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-
-              {/* Missing Concepts */}
-              <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/20 space-y-2">
-                <h5 className="font-bold text-xs text-amber-300 uppercase tracking-wider flex items-center gap-1.5">
-                  <AlertCircle className="w-4 h-4 text-amber-400" />
-                  <span>Missing or Incomplete Concepts</span>
-                </h5>
-                <ul className="space-y-1.5 text-xs text-amber-100">
-                  {currentEvaluation.missingConcepts?.length > 0 ? (
-                    currentEvaluation.missingConcepts.map((mc, i) => (
-                      <li key={i} className="flex items-start gap-2">
-                        <span className="text-amber-400 font-bold">•</span>
-                        <span>{mc}</span>
-                      </li>
-                    ))
-                  ) : (
-                    <li className="text-xs text-amber-200">No major conceptual omissions observed.</li>
-                  )}
-                </ul>
-              </div>
-            </div>
-
-            {/* Suggested Ideal Answer */}
-            {currentEvaluation.suggestedIdealAnswer && (
-              <div className="p-5 rounded-2xl bg-indigo-900/40 border border-indigo-700/50 space-y-2">
-                <h5 className="font-bold text-xs text-indigo-300 uppercase tracking-wider flex items-center gap-1.5">
-                  <Sparkles className="w-4 h-4 text-amber-400" />
-                  <span>Suggested Benchmark Answer</span>
-                </h5>
-                <p className="text-xs sm:text-sm text-indigo-100 whitespace-pre-line leading-relaxed">
-                  {currentEvaluation.suggestedIdealAnswer}
-                </p>
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* Bottom Step Navigation */}
-        <div className="flex items-center justify-between pt-4">
-          <button
-            type="button"
-            disabled={currentQIndex === 0}
-            onClick={handlePrev}
-            className="px-4 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 text-slate-700 font-bold text-xs transition flex items-center gap-1.5 cursor-pointer"
-          >
-            <ChevronLeft className="w-4 h-4" />
-            <span>Previous Question</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={handleNext}
-            className="px-6 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs shadow-md transition flex items-center gap-1.5 cursor-pointer"
-          >
-            <span>{isLastQuestion ? 'Complete & View Final Report' : 'Next Question'}</span>
-            <ChevronRight className="w-4 h-4" />
-          </button>
-        </div>
-
-      </div>
-    );
-  }
-
-  // -------------------------------------------------------------
-  // RENDER: 3. RESULTS & PERFORMANCE REPORT
-  // -------------------------------------------------------------
-  const evaluationsList = questionsList.map(q => ({
-    question: q,
-    answer: studentAnswers[q.id] || '',
-    evaluation: questionEvaluations[q.id] || null
-  }));
-
-  const totalQuestionsAnswered = Object.keys(questionEvaluations).length;
-  const overallAverageScore = totalQuestionsAnswered > 0
-    ? Math.round(
-        Object.values(questionEvaluations).reduce((acc, curr) => acc + (curr.overallScore || 0), 0) / totalQuestionsAnswered
-      )
-    : 0;
-
   return (
-    <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8 animate-in fade-in duration-150">
-      
-      {/* Top Banner */}
-      <div className="p-8 rounded-3xl bg-gradient-to-br from-slate-900 via-indigo-950 to-slate-900 border border-indigo-900 text-white shadow-xl text-center space-y-4">
-        <div className="w-16 h-16 rounded-3xl bg-indigo-500/20 border border-indigo-400/30 flex items-center justify-center mx-auto text-amber-300">
-          <Award className="w-8 h-8" />
-        </div>
-
-        <div>
-          <span className="text-xs font-bold text-indigo-300 uppercase tracking-widest">
-            Mock Interview Completed
-          </span>
-          <h1 className="text-3xl sm:text-4xl font-black text-white mt-1">
-            Overall Readiness Score: {overallAverageScore}%
-          </h1>
-          <p className="text-xs sm:text-sm text-indigo-200 mt-2 max-w-xl mx-auto">
-            {overallAverageScore >= 80 ? '🎉 Excellent performance! You demonstrated exceptional technical competence and structured communication.' :
-             overallAverageScore >= 60 ? '👍 Solid attempt. Review the missing concepts and benchmark solutions below to sharpen your edge.' :
-             '📚 Practice required. Dive into the recommended ideal answers to reinforce core principles.'}
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
-          <button
-            type="button"
-            onClick={() => setFlowState('CONFIG')}
-            className="px-5 py-2.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs shadow-md transition flex items-center gap-2 cursor-pointer"
-          >
-            <RotateCcw className="w-4 h-4" />
-            <span>Retake New Interview</span>
-          </button>
-          {onNavigate && (
-            <button
-              type="button"
-              onClick={() => onNavigate('prep')}
-              className="px-5 py-2.5 rounded-2xl bg-white/10 hover:bg-white/20 text-white font-bold text-xs border border-white/20 transition flex items-center gap-2 cursor-pointer"
-            >
-              <BookOpen className="w-4 h-4" />
-              <span>Practice in Question Bank</span>
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* Question by Question Detailed Breakdown */}
-      <div className="space-y-4">
-        <h3 className="font-black text-slate-900 text-lg flex items-center gap-2">
-          <Layers className="w-5 h-5 text-indigo-600" />
-          <span>Question-by-Question Evaluation Breakdown</span>
-        </h3>
-
-        <div className="space-y-4">
-          {evaluationsList.map(({ question, answer, evaluation }, idx) => (
-            <div
-              key={question.id || idx}
-              className="bg-white rounded-3xl border border-slate-200 p-6 shadow-sm space-y-4"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
-                <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">
-                  Question #{idx + 1}
-                </span>
-                {evaluation ? (
-                  <span className="px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800 font-extrabold text-xs">
-                    Score: {evaluation.overallScore}% • {evaluation.verdict}
-                  </span>
-                ) : (
-                  <span className="px-2.5 py-1 rounded-full bg-slate-100 text-slate-500 font-bold text-xs">
-                    Unanswered
-                  </span>
-                )}
-              </div>
-
-              <h4 className="font-extrabold text-slate-900 text-base">
-                {question.question}
-              </h4>
-
-              {/* Student's Answer */}
-              <div className="space-y-1">
-                <span className="text-[11px] font-bold text-slate-400 uppercase">Your Answer:</span>
-                <p className="text-xs sm:text-sm text-slate-700 bg-slate-50 p-4 rounded-2xl border border-slate-100 whitespace-pre-line leading-relaxed">
-                  {answer || '(No answer entered)'}
-                </p>
-              </div>
-
-              {/* Evaluation Details */}
-              {evaluation && (
-                <div className="p-4 rounded-2xl bg-indigo-50/60 border border-indigo-100 space-y-3 text-xs">
-                  <div>
-                    <strong className="text-indigo-950 block font-bold mb-1">AI Critique:</strong>
-                    <p className="text-slate-700 leading-relaxed">{evaluation.technicalAccuracy}</p>
-                  </div>
-
-                  {evaluation.missingConcepts?.length > 0 && (
-                    <div>
-                      <strong className="text-amber-800 block font-bold mb-1">Missing Concepts:</strong>
-                      <ul className="list-disc list-inside text-slate-600 space-y-0.5">
-                        {evaluation.missingConcepts.map((mc, mci) => (
-                          <li key={mci}>{mc}</li>
-                        ))}
-                      </ul>
-                    </div>
-                  )}
-
-                  {evaluation.suggestedIdealAnswer && (
-                    <div className="pt-2 border-t border-indigo-100/60">
-                      <strong className="text-indigo-900 block font-bold mb-1">Suggested Ideal Answer:</strong>
-                      <p className="text-slate-800 whitespace-pre-line leading-relaxed font-sans">
-                        {evaluation.suggestedIdealAnswer}
-                      </p>
-                    </div>
-                  )}
-                </div>
-              )}
+    <div className="mx-auto max-w-6xl space-y-5 px-4 py-6 sm:px-6">
+      <BackNavButton onBack={requestBack} label="Back to previous page" showHomeFallback={false} className="!mb-0" />
+      <header className="flex flex-wrap items-center justify-between gap-4">
+        <div><p className="mb-1 flex items-center gap-2 text-xs font-bold uppercase tracking-widest text-indigo-600"><Bot size={16} />PlacePrep AI</p><h1 className="text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">Interview studio</h1><p className="mt-1 text-sm text-slate-500">A focused space to prepare, respond, and improve.</p></div>
+        <span className="inline-flex items-center gap-2 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700"><span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />Question Bank connected · {bank.filter(q => ['Technical','HR','Managerial'].includes(q.section)).length} questions</span>
+      </header>
+      {stage === 'setup' && <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_300px]">
+        <section className="space-y-6 rounded-2xl border border-slate-200 bg-white p-5 sm:p-7">
+          <div className="flex items-center gap-3 border-b border-slate-100 pb-5"><span className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-50 text-sm font-bold text-indigo-600">01</span><div><h2 className="font-bold text-slate-900">Set up your interview</h2><p className="text-xs text-slate-500">Choose a round and make this session yours.</p></div></div>
+          <fieldset><legend className="mb-3 text-sm font-semibold text-slate-800">Interview round</legend><div className="grid gap-3 sm:grid-cols-3">{INTERVIEW_ROUNDS.map(item => { const Icon = roundIcons[item.id]; return <label key={item.id} className="cursor-pointer"><input type="radio" name="mock-round" checked={round===item.id} onChange={() => {setRound(item.id);setError('');}} className="peer sr-only" /><span className={`block h-full rounded-xl border p-4 transition peer-focus-visible:ring-2 peer-focus-visible:ring-indigo-500 ${round===item.id ? 'border-indigo-500 bg-indigo-50/60 ring-1 ring-indigo-500' : 'border-slate-200 hover:border-indigo-300'}`}><span className="flex items-center justify-between text-indigo-600"><Icon size={21}/>{round===item.id && <CheckCircle2 size={16}/>}</span><span className="mt-3 block text-sm font-bold text-slate-900">{item.title}</span><span className="mt-1 block text-xs leading-relaxed text-slate-500">{item.description}</span><span className="mt-3 block text-[11px] font-semibold text-indigo-600">{interviewPool(bank,item.id).length} bank questions</span></span></label>; })}</div></fieldset>
+          <div className="grid gap-4 sm:grid-cols-2"><label className="space-y-2 text-xs font-semibold text-slate-600">Company context<select className={control} value={companyId} onChange={e=>setCompanyId(e.target.value)}><option value="general">General interview practice</option>{initialCompany && !companies.some(c=>c.id===initialCompany.id) && <option value={initialCompany.id}>{initialCompany.name}</option>}{companies.map(company=><option key={company.id} value={company.id}>{company.name}</option>)}</select></label><label className="space-y-2 text-xs font-semibold text-slate-600">Difficulty<select className={control} value={difficulty} onChange={e=>setDifficulty(e.target.value)}><option value="all">Mixed difficulty</option>{['Easy','Medium','Hard'].map(value=><option key={value}>{value}</option>)}</select></label><label className="space-y-2 text-xs font-semibold text-slate-600">Session length<select className={control} value={count} onChange={e=>setCount(Number(e.target.value))}>{[3,5,10].map(value=><option key={value} value={value}>{value} questions</option>)}</select></label><label className="space-y-2 text-xs font-semibold text-slate-600">Response target<select className={control} value={answerTime} onChange={e=>setAnswerTime(Number(e.target.value))}><option value={120}>2 minutes per answer</option><option value={180}>3 minutes per answer</option><option value={300}>5 minutes per answer</option></select></label></div>
+          <p className="text-xs leading-relaxed text-slate-500">Questions come from the selected Question Bank section. Company selection sets practice context; these are not claimed company-specific interview questions.</p>
+          {error && <p role="alert" className="text-sm text-rose-600">{error}</p>}
+          <div className="flex flex-wrap items-center justify-between gap-4 border-t border-slate-100 pt-5"><span className="flex items-center gap-2 text-xs text-slate-500"><Clock size={15}/>{Math.min(count,pool.length)} questions · about {Math.ceil(Math.min(count,pool.length)*(answerTime+20)/60)} minutes</span><button disabled={!pool.length} onClick={startInterview} className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-5 py-3 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700 disabled:opacity-40">Enter interview room<ArrowRight size={17}/></button></div>
+        </section>
+        <aside className="space-y-4"><div className="rounded-2xl bg-slate-900 p-6 text-white"><div className="mb-5 flex h-12 w-12 items-center justify-center rounded-2xl bg-indigo-500/20 text-indigo-300"><Bot size={27}/></div><p className="text-[11px] font-semibold uppercase tracking-widest text-indigo-300">Meet your practice coach</p><h2 className="mt-2 text-xl font-semibold">Your next interview,<br/>with more confidence.</h2><p className="mt-3 text-sm leading-relaxed text-slate-400">One question at a time. Space to think. Feedback that helps you prepare your next attempt.</p><ol className="mt-6 space-y-4">{['20 seconds to prepare','Type or dictate your answer','Get AI feedback or review references'].map((text,i)=><li key={text} className="flex gap-3 text-xs text-slate-300"><span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-slate-700 text-[10px]">{i+1}</span>{text}</li>)}</ol></div><div className="rounded-2xl border border-slate-200 bg-white p-5"><p className="flex items-center gap-2 text-sm font-semibold text-slate-800"><ShieldCheck size={18} className="text-emerald-600"/>You're in control</p><p className="mt-2 text-xs leading-relaxed text-slate-500">Camera is optional and used only for local preview. Nothing is recorded. Microphone starts only when you choose voice typing.</p><p className="mt-3 text-xs leading-relaxed text-slate-500">AI feedback requires sign-in and a working AI connection. Reference practice is always available.</p></div></aside>
+      </div>}
+      {stage === 'interview' && currentQuestion && <>
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-5 py-3"><div className="flex items-center gap-3"><span className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600"><Bot size={18}/></span><div><p className="text-sm font-semibold text-slate-900">{roundInfo.title} interview</p><p className="text-xs text-slate-500">{companyName}</p></div></div><div className="flex items-center gap-4"><span className="text-xs font-semibold text-slate-500">Question {index+1} / {questions.length}</span><button onClick={()=>{setExitAction('report');setExitPrompt(true);}} className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50">End session</button></div></div>
+        <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_290px]">
+          <main className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
+            <div className="border-b border-slate-100 bg-slate-50/60 p-5 sm:p-7"><div className="mb-4 flex flex-wrap items-center justify-between gap-3"><span className="flex items-center gap-2 text-xs font-semibold text-indigo-600"><span className="h-2 w-2 rounded-full bg-indigo-500"/>Your interviewer</span><button onClick={readQuestion} className="flex items-center gap-1.5 text-xs font-semibold text-slate-500"><Volume2 size={16}/>{speaking?'Stop reading':'Read aloud'}</button></div><h2 ref={questionHeading} tabIndex={-1} className="text-xl font-semibold leading-relaxed tracking-tight text-slate-900 outline-none sm:text-2xl">{currentQuestion.question}</h2><div className="mt-4 flex flex-wrap gap-2 text-[11px] font-medium text-slate-500">{[currentQuestion.category,currentQuestion.difficulty,'From your Question Bank'].map(value=><span key={value} className="rounded-md border border-slate-200 bg-white px-2 py-1">{value}</span>)}</div></div>
+            <div className="space-y-4 p-5 sm:p-7">
+              {phase==='prepare' && <div className="rounded-xl border border-indigo-100 bg-indigo-50 p-4"><div className="flex items-center justify-between gap-3"><p className="text-sm font-semibold text-indigo-900">Take a moment to organize your thoughts.</p><span className="font-mono text-xl font-bold text-indigo-600">{formatTime(remaining)}</span></div><p className="mt-2 text-xs leading-relaxed text-indigo-700">{round==='technical'?'Start with the concept, then explain a practical example and trade-offs.':'Answer directly. For experience-based questions, explain the situation, your action, and the result.'}</p><button onClick={()=>setPhase('answer')} className="mt-3 inline-flex items-center gap-2 text-xs font-bold text-indigo-700">I'm ready to answer<ArrowRight size={14}/></button></div>}
+              {phase!=='prepare' && <><div className="flex flex-wrap items-center justify-between gap-2"><label htmlFor="interview-answer" className="text-sm font-semibold text-slate-800">Your response</label><span className={`flex items-center gap-1.5 font-mono text-xs ${remaining===0?'text-amber-600':'text-slate-500'}`}><Clock size={14}/>{phase==='review'?'Response submitted':remaining===0?'Target time reached':formatTime(remaining)}</span></div><textarea id="interview-answer" rows={7} maxLength={12000} disabled={phase==='review'||busy} value={answer} onChange={e=>setAnswer(e.target.value)} placeholder={round==='technical'?'Explain your reasoning, give an example, and discuss trade-offs...':'Share a specific example and your own contribution...'} className={`${control} resize-y leading-relaxed disabled:bg-slate-50`}/><div className="flex flex-wrap items-center justify-between gap-3"><span className="text-xs text-slate-400">{wordCount} words · {answer.length} / 12000 characters</span>{phase==='answer' && <button disabled={busy} onClick={toggleMic} className={`inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-xs font-semibold ${listening?'border-rose-200 bg-rose-50 text-rose-600':'border-slate-200 text-slate-600'}`}>{listening?<MicOff size={15}/>:<Mic size={15}/>} {listening?'Stop dictation':'Voice typing'}</button>}</div></>}
+              {mediaError && <p role="status" className="text-xs text-amber-700">{mediaError}</p>}
+              {error && <p role="alert" className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-relaxed text-amber-800">{error}</p>}
+              {phase==='answer' && <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4"><button disabled={busy} onClick={referenceReview} className="text-xs font-semibold text-slate-500 hover:text-indigo-600 disabled:opacity-40">{answer.trim()?'Use reference review':'Skip question'}</button><button disabled={busy||!answer.trim()} onClick={submitAnswer} className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-5 py-3 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-40">{busy?<Loader2 size={16} className="animate-spin"/>:<Send size={16}/>} {busy?'Reviewing your response...':'Submit for AI review'}</button></div>}
+              {phase==='review' && <section aria-label="Answer review" className="space-y-4 border-t border-slate-200 pt-5"><div className="flex items-center justify-between gap-3"><h3 className="flex items-center gap-2 font-semibold text-slate-900"><CheckCircle2 size={18} className="text-emerald-600"/>{evaluation?'AI coaching feedback':'Reference review'}</h3>{evaluation && <span className="rounded-lg bg-indigo-50 px-3 py-1.5 text-sm font-bold text-indigo-700">{evaluation.overall}/100</span>}</div>{evaluation?<><p className="text-sm leading-relaxed text-slate-600">{evaluation.feedback}</p><div className="grid grid-cols-3 gap-2">{[['Relevance','correctness'],['Clarity','clarity'],['Structure','structure']].map(([label,key])=><div key={key} className="rounded-xl border border-slate-200 p-3"><p className="text-[11px] text-slate-500">{label}</p><p className="mt-1 text-lg font-semibold text-slate-900">{evaluation[key]}<span className="text-xs text-slate-400"> /100</span></p></div>)}</div><div className="grid gap-4 sm:grid-cols-2">{[['Strengths',evaluation.strengths],['Improve next time',evaluation.improvements]].map(([title,items])=><div key={title}><h4 className="text-xs font-bold text-slate-700">{title}</h4><ul className="mt-2 list-disc space-y-1.5 pl-4 text-xs leading-relaxed text-slate-500">{items.map((item,i)=><li key={i}>{item}</li>)}</ul></div>)}</div></>:<p className="text-sm text-slate-500">{answer.trim()?'Your response is saved for this session. Compare it with the guidance below.':'This question was skipped. Review the guidance before moving on.'} No AI score was generated.</p>}<details className="rounded-xl border border-slate-200 bg-slate-50 p-4"><summary className="cursor-pointer text-sm font-semibold text-slate-700">Question Bank answer guidance</summary><p className="mt-3 whitespace-pre-line text-sm leading-relaxed text-slate-600">{currentQuestion.suggestedAnswer || currentQuestion.approach}</p>{currentQuestion.followUps?.map(text=><p key={text} className="mt-3 text-xs text-indigo-600">Follow-up practice: {text}</p>)}</details><div className="flex justify-end"><button onClick={next} className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-5 py-3 text-sm font-semibold text-white">{index===questions.length-1?'View session report':'Next question'}<ArrowRight size={16}/></button></div></section>}
             </div>
-          ))}
+          </main>
+          <aside className="space-y-4"><div className="overflow-hidden rounded-2xl bg-slate-900"><div className="flex aspect-[4/3] items-center justify-center">{camera?<video ref={videoRef} autoPlay muted playsInline className="h-full w-full object-cover"/>:<div className="text-center"><div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-slate-800 text-slate-400"><VideoOff size={27}/></div><p className="mt-3 text-xs text-slate-400">Your space. Your pace.</p></div>}</div><div className="flex items-center justify-between border-t border-slate-800 px-4 py-3"><span className="text-xs text-slate-400">Local preview only</span><button onClick={toggleCamera} aria-label={camera?'Turn camera off':'Turn camera on'} className="rounded-lg bg-slate-800 p-2 text-slate-300">{camera?<Video size={16}/>:<VideoOff size={16}/>}</button></div></div><div className="rounded-2xl border border-slate-200 bg-white p-5"><h3 className="text-sm font-semibold text-slate-900">Session progress</h3><div className="my-3 h-1.5 overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full bg-indigo-500 transition-all" style={{width:`${responses.length/questions.length*100}%`}}/></div><p className="text-xs text-slate-500">{responses.length} of {questions.length} reviewed</p><ol className="mt-4 space-y-3">{questions.map((q,i)=><li key={q.id} className={`flex items-center gap-2 text-xs ${i===index?'font-semibold text-indigo-600':'text-slate-400'}`}><span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full ${i<responses.length?'bg-emerald-50 text-emerald-600':i===index?'bg-indigo-50':'bg-slate-50'}`}>{i<responses.length?<Check size={12}/>:i+1}</span><span className="truncate">{q.category}</span></li>)}</ol></div><p className="px-1 text-[11px] leading-relaxed text-slate-400">The timer is a practice target. Your answer stays editable after it reaches zero. AI coaching is a learning aid, not a hiring assessment.</p></aside>
         </div>
-      </div>
-
+      </>}
+      {stage==='complete' && <section className="space-y-5 rounded-2xl border border-slate-200 bg-white p-5 sm:p-8"><div className="flex flex-wrap items-start justify-between gap-4"><div><span className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-600"><CheckCircle2 size={26}/></span><p className="text-xs font-bold uppercase tracking-widest text-indigo-600">Session report</p><h2 className="mt-1 text-2xl font-bold text-slate-900">One practice closer.</h2><p className="mt-2 text-sm text-slate-500">{companyName} · {roundInfo.title} · {report.answered} answered, {report.skipped} skipped</p></div><button onClick={downloadReport} className="inline-flex items-center gap-2 rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-semibold text-slate-600"><Download size={16}/>Download report</button></div><div className="grid grid-cols-2 gap-3 sm:grid-cols-4">{[['AI coaching score',report.overall===null?'Not scored':`${report.overall}/100`],['AI-reviewed',`${report.evaluated}/${questions.length}`],['Answered',report.answered],['Skipped',report.skipped]].map(([label,value])=><div key={label} className="rounded-xl border border-slate-200 bg-slate-50 p-4"><p className="text-[11px] text-slate-500">{label}</p><p className="mt-2 text-xl font-bold text-slate-900">{value}</p></div>)}</div><p className="text-xs leading-relaxed text-slate-500" role="status">{syncStatus || 'Preparing your report...'} {report.evaluated>0 && 'Scores average only AI-reviewed answers.'}</p><div className="space-y-3">{responses.map((row,i)=><details key={row.questionId} className="rounded-xl border border-slate-200 p-4"><summary className="cursor-pointer text-sm font-semibold leading-relaxed text-slate-800">{i+1}. {row.question}<span className="ml-2 text-xs text-indigo-600">{row.skipped?'Skipped':row.evaluation?`${row.evaluation.overall}/100`:'Reference review'}</span></summary><p className="mt-3 text-xs font-bold text-slate-500">Your response</p><p className="mt-1 whitespace-pre-wrap text-sm leading-relaxed text-slate-600">{row.answer || 'No answer submitted.'}</p>{row.evaluation && <><p className="mt-3 text-sm text-slate-700">{row.evaluation.feedback}</p><ul className="mt-2 list-disc space-y-1 pl-4 text-xs text-slate-500">{row.evaluation.improvements.map((text,j)=><li key={j}>{text}</li>)}</ul></>}</details>)}</div><div className="flex flex-wrap gap-3 border-t border-slate-100 pt-5"><button onClick={()=>{setStage('setup');setMediaError('');}} className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-5 py-3 text-sm font-semibold text-white"><RotateCcw size={16}/>Practice another round</button>{onFinish && <button onClick={onFinish} className="inline-flex items-center gap-2 rounded-xl border border-slate-200 px-5 py-3 text-sm font-semibold text-slate-600"><ArrowLeft size={16}/>Back to workspace</button>}</div></section>}
+      {exitPrompt && <dialog ref={exitDialog} onCancel={event=>{event.preventDefault();setExitPrompt(false);}} className="m-auto w-[calc(100%-2rem)] max-w-md rounded-2xl border border-slate-200 p-6 shadow-2xl backdrop:bg-slate-900/60" aria-labelledby="end-interview-title"><h2 id="end-interview-title" className="text-lg font-bold text-slate-900">{exitAction === 'back' ? 'Leave this interview?' : 'End this practice session?'}</h2><p className="mt-2 text-sm leading-relaxed text-slate-500">{exitAction === 'back' ? 'Your reviewed answers will be saved if AI-scored. Any unsubmitted answer will be left out when you go back.' : 'Your reviewed responses will appear in the report. Any unsubmitted answer will be left out.'}</p><div className="mt-5 flex justify-end gap-3"><button autoFocus onClick={()=>setExitPrompt(false)} className="rounded-xl border border-slate-200 px-4 py-2 text-sm font-semibold text-slate-600">Keep practicing</button><button onClick={async ()=>{setExitPrompt(false);await complete();if(exitAction === 'back') goBack();}} className="rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white">{exitAction === 'back' ? 'End & go back' : 'End & view report'}</button></div></dialog>}
     </div>
   );
 }

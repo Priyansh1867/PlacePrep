@@ -24,7 +24,7 @@ import Button from '../components/ui/Button';
 import Badge from '../components/ui/Badge';
 import PageHeader from '../components/ui/PageHeader';
 
-export default function AcademicProfilePage({ onNavigate }) {
+export default function AcademicProfilePage({ onNavigate, onBack }) {
   const currentUser = getCurrentUser();
   const currentBatch = getGraduationBatch();
   const [selectedSemester, setSelectedSemester] = useState(1);
@@ -63,11 +63,11 @@ export default function AcademicProfilePage({ onNavigate }) {
       {/* Top Navigation */}
       {onNavigate && (
         <button
-          onClick={() => onNavigate('dashboard')}
+          onClick={() => onBack ? onBack('dashboard') : onNavigate('dashboard')}
           className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-600 hover:text-indigo-600 transition-colors"
         >
           <ArrowLeft className="w-4 h-4" />
-          <span>Back to Student Dashboard</span>
+          <span>Back to previous page</span>
         </button>
       )}
 

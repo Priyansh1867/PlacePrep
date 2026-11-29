@@ -1,3 +1,4 @@
+import BackNavButton from '../components/ui/BackNavButton';
 import React, { useState, useEffect } from 'react';
 import { 
   Sparkles, 
@@ -22,7 +23,6 @@ import {
 import { getCompanies, getAiInsights } from '../services/storage';
 import { InsightsApi, CompanyApi } from '../services/api';
 import Badge from '../components/ui/Badge';
-import BackNavButton from '../components/ui/BackNavButton';
 
 export default function AiInsightsPage({ initialCompanyId, onSelectQuestion, onLaunchMock, onNavigate, onBack }) {
   const [companies, setCompanies] = useState(() => getCompanies());

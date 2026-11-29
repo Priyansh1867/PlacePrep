@@ -1,92 +1,68 @@
+import { getQuestionBank, getQuestionSection, filterQuestionBank, QUESTION_SECTIONS } from '../services/questionBankService';
 import React, { useState, useEffect } from 'react';
-import { 
-  ChevronLeft, 
-  ChevronRight, 
-  Bookmark, 
-  CheckCircle2, 
-  RotateCcw, 
-  Eye, 
-  EyeOff, 
-  Sparkles, 
-  Code2, 
-  HelpCircle, 
-  Flame, 
-  Lightbulb, 
-  Calendar, 
-  ShieldCheck,
+import {
+  ChevronLeft,
+  ChevronRight,
+  Star,
+  CheckCircle2,
+  RotateCcw,
+  Eye,
+  EyeOff,
+  Sparkles,
+  Code2,
+  HelpCircle,
+  Flame,
+  Lightbulb,
   Check,
-  Share2,
   Copy,
-  Layers
 } from 'lucide-react';
-import { 
-  getInterviewQuestions, 
-  getPracticedQuestions, 
-  togglePracticedQuestion, 
-  getSavedQuestions, 
-  toggleSavedQuestion, 
-  getRevisionList, 
+import {
+  getPracticedQuestions,
+  togglePracticedQuestion,
+  getSavedQuestions,
+  toggleSavedQuestion,
+  getRevisionList,
   toggleRevisionQuestion,
   getCompanies,
   getCurrentUser
 } from '../services/storage';
-import { UserApi } from '../services/api';
+import { UserApi, QuestionApi } from '../services/api';
 
-export default function QuestionPrepPage({ 
-  initialQuestion, 
-  roundType, 
-  companyId, 
+export default function QuestionPrepPage({
+  initialQuestion,
+  roundType,
+  companyId,
   onBack,
   onNavigateToMock
 }) {
-  const allQuestions = getInterviewQuestions();
-  const [filterCompany, setFilterCompany] = useState(companyId || 'all');
-  const [filterCategory, setFilterCategory] = useState('all');
+  const [allQuestions, setAllQuestions] = useState(() => getQuestionBank(initialQuestion ? [initialQuestion] : []));
+  const [filterCompany, setFilterCompany] = useState(initialQuestion ? 'all' : (companyId || 'all'));
+  const [filterCategory, setFilterCategory] = useState(initialQuestion ? getQuestionSection(initialQuestion) : (QUESTION_SECTIONS.find(section => section.toLowerCase() === roundType) || 'all'));
+  const [search, setSearch] = useState('');
+  const [filterDifficulty, setFilterDifficulty] = useState('all');
+  const [filterPriority, setFilterPriority] = useState('all');
+  const [currentIndex, setCurrentIndex] = useState(() => initialQuestion ? Math.max(0, allQuestions.filter(q => getQuestionSection(q) === getQuestionSection(initialQuestion)).findIndex(q => q.id === initialQuestion.id)) : 0);
 
-  const companiesList = getCompanies();
+  useEffect(() => {
+    let active = true;
+    QuestionApi.getAll().then(live => {
+      if (active && Array.isArray(live)) setAllQuestions(getQuestionBank([...live, ...(initialQuestion ? [initialQuestion] : [])]));
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [initialQuestion]);
 
-  // Dynamically filter active pool
-  const dynamicPool = allQuestions.filter(q => {
-    let matchComp = true;
-    let matchCat = true;
-    let matchRound = true;
-
-    if (filterCompany !== 'all') {
-      matchComp = q.companyId === filterCompany;
-    }
-    if (filterCategory !== 'all') {
-      const qCat = (q.category || '').toLowerCase();
-      if (filterCategory === 'DSA') matchCat = qCat.includes('data structure') || qCat.includes('algorithm') || qCat.includes('programming');
-      else if (filterCategory === 'OOP') matchCat = qCat.includes('object') || qCat.includes('oop') || qCat.includes('java');
-      else if (filterCategory === 'DBMS') matchCat = qCat.includes('dbms') || qCat.includes('sql') || qCat.includes('database');
-      else if (filterCategory === 'OS') matchCat = qCat.includes('operating') || qCat.includes('memory') || qCat.includes('system');
-      else if (filterCategory === 'HR') matchCat = q.round === 'hr' || qCat.includes('hr') || qCat.includes('behavioral');
-    }
-    if (roundType && filterCompany === 'all' && filterCategory === 'all') {
-      matchRound = q.round === roundType;
-    }
-    return matchComp && matchCat && matchRound;
-  });
-
-  const activePool = dynamicPool.length > 0 ? dynamicPool : allQuestions;
-  const [currentIndex, setCurrentIndex] = useState(0);
-  const [showAnswer, setShowAnswer] = useState(false);
-  const [copiedCode, setCopiedCode] = useState(false);
+  const activePool = filterQuestionBank(allQuestions, { section: filterCategory, company: filterCompany, search, difficulty: filterDifficulty, priority: filterPriority });
+  const [revealedQuestionId, setRevealedQuestionId] = useState(null);
+  const [copiedQuestionId, setCopiedQuestionId] = useState(null);
 
   const currentQ = activePool[currentIndex] || activePool[0];
 
-  const [isPracticed, setIsPracticed] = useState(getPracticedQuestions().includes(currentQ?.id));
-  const [isSaved, setIsSaved] = useState(getSavedQuestions().includes(currentQ?.id));
-  const [isRevision, setIsRevision] = useState(getRevisionList().includes(currentQ?.id));
-
-  useEffect(() => {
-    if (currentQ) {
-      setIsPracticed(getPracticedQuestions().includes(currentQ.id));
-      setIsSaved(getSavedQuestions().includes(currentQ.id));
-      setIsRevision(getRevisionList().includes(currentQ.id));
-      setShowAnswer(false);
-    }
-  }, [currentIndex, currentQ]);
+  const [, refreshActivity] = useState(0);
+  const isPracticed = getPracticedQuestions().includes(currentQ?.id);
+  const isSaved = getSavedQuestions().includes(currentQ?.id);
+  const isRevision = getRevisionList().includes(currentQ?.id);
+  const showAnswer = !!currentQ && revealedQuestionId === currentQ.id;
+  const copiedCode = !!currentQ && copiedQuestionId === currentQ.id;
 
   const handleNext = () => {
     if (currentIndex < activePool.length - 1) {
@@ -101,8 +77,8 @@ export default function QuestionPrepPage({
   };
 
   const handleTogglePractice = () => {
-    const res = togglePracticedQuestion(currentQ.id);
-    setIsPracticed(res);
+    togglePracticedQuestion(currentQ.id);
+    refreshActivity(value => value + 1);
     const user = getCurrentUser();
     if (user && currentQ?.id) {
       UserApi.togglePracticedQuestion(currentQ.id).catch(() => {});
@@ -110,8 +86,8 @@ export default function QuestionPrepPage({
   };
 
   const handleToggleSave = () => {
-    const res = toggleSavedQuestion(currentQ.id);
-    setIsSaved(res);
+    toggleSavedQuestion(currentQ.id);
+    refreshActivity(value => value + 1);
     const user = getCurrentUser();
     if (user && currentQ?.id) {
       UserApi.toggleSavedQuestion(currentQ.id).catch(() => {});
@@ -119,8 +95,8 @@ export default function QuestionPrepPage({
   };
 
   const handleToggleRevision = () => {
-    const res = toggleRevisionQuestion(currentQ.id);
-    setIsRevision(res);
+    toggleRevisionQuestion(currentQ.id);
+    refreshActivity(value => value + 1);
     const user = getCurrentUser();
     if (user && currentQ?.id) {
       UserApi.toggleRevisionQuestion(currentQ.id).catch(() => {});
@@ -129,25 +105,16 @@ export default function QuestionPrepPage({
 
   const handleCopyAnswer = () => {
     navigator.clipboard.writeText(currentQ.suggestedAnswer || '');
-    setCopiedCode(true);
-    setTimeout(() => setCopiedCode(false), 2000);
+    setCopiedQuestionId(currentQ.id);
+    setTimeout(() => setCopiedQuestionId(null), 2000);
   };
 
-  if (!currentQ) {
-    return (
-      <div className="max-w-4xl mx-auto px-4 py-12 text-center">
-        <p>No questions found for this selection.</p>
-        <button onClick={onBack} className="mt-4 px-4 py-2 bg-indigo-600 text-white rounded-lg">Go Back</button>
-      </div>
-    );
-  }
-
   const companies = getCompanies();
-  const currentCompany = companies.find(c => c.id === currentQ.companyId);
+  const currentCompany = companies.find(c => c.id === currentQ?.companyId);
 
   return (
     <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6 animate-in fade-in duration-150">
-      
+
       {/* Top Header & Breadcrumbs */}
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
         <button
@@ -161,13 +128,13 @@ export default function QuestionPrepPage({
         {/* Question Counter & Controls */}
         <div className="flex items-center gap-3 w-full sm:w-auto justify-between sm:justify-end">
           <span className="text-xs font-semibold text-slate-500">
-            Question <span className="text-slate-900 font-semibold">{currentIndex + 1}</span> of <span className="font-bold">{activePool.length}</span>
+            Question <span className="text-slate-900 font-semibold">{currentQ ? currentIndex + 1 : 0}</span> of <span className="font-bold">{activePool.length}</span>
           </span>
 
           <div className="flex items-center gap-1.5">
             <button
               onClick={handlePrev}
-              disabled={currentIndex === 0}
+              disabled={!currentQ || currentIndex === 0}
               className="p-2 rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
               title="Previous Question"
             >
@@ -175,7 +142,7 @@ export default function QuestionPrepPage({
             </button>
             <button
               onClick={handleNext}
-              disabled={currentIndex === activePool.length - 1}
+              disabled={!currentQ || currentIndex >= activePool.length - 1}
               className="p-2 rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
               title="Next Question"
             >
@@ -188,10 +155,16 @@ export default function QuestionPrepPage({
       {/* Main Question Card */}
       {/* COMPANY & CATEGORY FILTER HUBS */}
       <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-3">
+        <h1 className="text-xl font-bold text-slate-900">Interview Question Bank</h1>
+        <div className="flex flex-col gap-2 sm:flex-row">
+          <input aria-label="Search practice questions" value={search} onChange={e => {setSearch(e.target.value);setCurrentIndex(0);}} placeholder="Search questions, topics, or skills..." className="h-10 flex-1 rounded-xl border border-slate-200 px-3 text-sm" />
+          <select aria-label="Difficulty" value={filterDifficulty} onChange={e => {setFilterDifficulty(e.target.value);setCurrentIndex(0);}} className="rounded-xl border border-slate-200 px-3 py-2 text-sm"><option value="all">All difficulties</option>{['Easy','Medium','Hard'].map(value => <option key={value}>{value}</option>)}</select>
+          <select aria-label="Priority" value={filterPriority} onChange={e => {setFilterPriority(e.target.value);setCurrentIndex(0);}} className="rounded-xl border border-slate-200 px-3 py-2 text-sm"><option value="all">All priorities</option><option>Essential</option><option>High priority</option></select>
+        </div>
         {/* Company Filter Pills */}
         <div className="flex items-center gap-1.5 overflow-x-auto pb-1 text-xs">
           <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider mr-1.5 shrink-0">Company:</span>
-          {[{ id: 'all', name: 'All Companies' }, ...getCompanies()].map(c => (
+          {[{ id: 'all', name: 'All companies' }, { id: 'general', name: 'General interview practice' }, ...getCompanies()].map(c => (
             <button
               key={c.id}
               onClick={() => {
@@ -212,7 +185,7 @@ export default function QuestionPrepPage({
         {/* Category Filter Pills */}
         <div className="flex items-center gap-1.5 overflow-x-auto pb-1 text-xs border-t border-slate-100 pt-2.5">
           <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider mr-1.5 shrink-0">Topic:</span>
-          {['all', 'DSA', 'OOP', 'DBMS', 'OS', 'HR'].map(cat => (
+          {['all', ...QUESTION_SECTIONS].map(cat => (
             <button
               key={cat}
               onClick={() => {
@@ -225,7 +198,7 @@ export default function QuestionPrepPage({
                   : 'bg-indigo-50/70 text-indigo-700 hover:bg-indigo-100'
               }`}
             >
-              {cat === 'all' ? 'All Categories' : cat === 'HR' ? 'HR / Behavioral' : cat}
+              {cat === 'all' ? 'All sections' : `${cat} (${allQuestions.filter(q => getQuestionSection(q) === cat).length})`}
             </button>
           ))}
           <span className="text-[11px] text-slate-400 font-medium ml-auto hidden sm:inline shrink-0">
@@ -234,16 +207,18 @@ export default function QuestionPrepPage({
         </div>
       </div>
 
+      <p className="text-xs leading-relaxed text-slate-500">Original practice questions selected around common interview topics. Essential and High priority indicate editorial preparation value, not measured ask rates.</p>
+      {currentQ ? (
       <div className="bg-white surface-card overflow-hidden">
-        
+
         {/* Card Header */}
         <div className="p-6 sm:p-8 bg-slate-50/70 border-b border-slate-200">
           <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-            
+
             {/* Badges */}
             <div className="flex flex-wrap items-center gap-2 text-xs">
               <span className="px-3 py-1 rounded-lg bg-indigo-100 text-indigo-800 font-semibold uppercase tracking-wide">
-                {currentCompany?.name || currentQ.companyId}
+                {currentCompany?.name || (currentQ.companyId === 'general' ? 'General interview practice' : currentQ.companyId)}
               </span>
               <span className="px-2.5 py-1 rounded-lg bg-slate-200 text-slate-800 font-bold uppercase">
                 {currentQ.round} Round
@@ -264,7 +239,7 @@ export default function QuestionPrepPage({
             <div className="flex items-center gap-2">
               <span className="inline-flex items-center gap-1 text-xs font-bold text-amber-700 bg-amber-50 px-3 py-1 rounded-full border border-amber-200">
                 <Flame className="w-3.5 h-3.5 text-amber-500 fill-amber-500" />
-                {currentQ.frequencyScore}% Frequency Rate
+                {currentQ.priority || 'Additional practice'}
               </span>
             </div>
           </div>
@@ -292,7 +267,7 @@ export default function QuestionPrepPage({
 
         {/* Interactive Controls Bar */}
         <div className="px-6 sm:px-8 py-3.5 bg-white border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 text-xs">
-          
+
           <div className="flex flex-wrap items-center gap-2">
             {/* Mark as Practiced */}
             <button
@@ -337,7 +312,7 @@ export default function QuestionPrepPage({
 
           {/* Show / Hide Answer Button */}
           <button
-            onClick={() => setShowAnswer(!showAnswer)}
+            onClick={() => setRevealedQuestionId(showAnswer ? null : currentQ.id)}
             className="px-4 py-2 rounded-lg bg-indigo-600 text-white font-bold flex items-center gap-1.5 hover:bg-indigo-700 shadow-xs transition-all ml-auto"
           >
             {showAnswer ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -350,7 +325,7 @@ export default function QuestionPrepPage({
           <div className="p-4 sm:p-5 rounded-lg bg-amber-50/70 border border-amber-200">
             <h3 className="font-bold text-sm text-amber-900 mb-1.5 flex items-center gap-1.5">
               <Lightbulb className="w-4 h-4 text-amber-600" />
-              Recommended Answering Approach ({currentQ.round === 'hr' || currentQ.round === 'managerial' ? 'STAR Framework' : 'Algorithmic / Architectural Structure'})
+              Recommended answering approach
             </h3>
             <p className="text-xs sm:text-sm text-amber-800 leading-relaxed font-medium">
               {currentQ.approach}
@@ -364,7 +339,7 @@ export default function QuestionPrepPage({
                 <div className="flex items-center justify-between">
                   <h3 className="font-semibold text-base text-slate-900 flex items-center gap-2">
                     <Sparkles className="w-4 h-4 text-indigo-600" />
-                    Model Answer & Technical Explanation
+                    Answer guidance & explanation
                   </h3>
                   <button
                     onClick={handleCopyAnswer}
@@ -379,11 +354,15 @@ export default function QuestionPrepPage({
                   {currentQ.suggestedAnswer}
                 </div>
 
+                {currentQ.example && <div className="rounded-xl border border-slate-200 bg-white p-4"><h4 className="mb-2 text-xs font-bold uppercase text-slate-500">Example</h4><pre className="whitespace-pre-wrap text-sm text-slate-700">{currentQ.example}</pre></div>}
+                {currentQ.complexity && <p className="text-sm text-slate-700"><strong>Complexity: </strong>{currentQ.complexity}</p>}
+                {currentQ.edgeCases && <div><h4 className="text-sm font-semibold text-slate-800">Edge cases to test</h4><ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-slate-600">{currentQ.edgeCases.map(value => <li key={value}>{value}</li>)}</ul></div>}
+
                 {/* Sample Code for technical questions */}
                 {currentQ.sampleCode && (
                   <div className="mt-4 pt-4 border-t border-slate-200">
                     <p className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-2 flex items-center gap-1.5">
-                      <Code2 className="w-4 h-4 text-indigo-600" /> Production Code Implementation:
+                      <Code2 className="w-4 h-4 text-indigo-600" /> Example implementation:
                     </p>
                     <pre className="p-4 rounded-lg bg-slate-900 text-slate-100 text-xs font-mono overflow-x-auto leading-relaxed">
                       <code>{currentQ.sampleCode}</code>
@@ -410,13 +389,9 @@ export default function QuestionPrepPage({
                 </div>
               )}
 
-              {/* Historical Reference & Confidence */}
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between text-xs text-slate-400 gap-2 pt-2">
-                <span className="flex items-center gap-1.5">
-                  <ShieldCheck className="w-4 h-4 text-emerald-600" />
-                  Verified question frequency: reported {currentQ.timesReported} times across recent campus drives.
-                </span>
-                <span>Last reported: {currentQ.lastReportedDate}</span>
+              <div className="space-y-2 border-t border-slate-200 pt-4 text-xs leading-relaxed text-slate-500">
+                <p>{currentQ.sourceNote || 'Additional Question Bank content. Source history has not been independently verified.'}</p>
+                {currentQ.sourceReferences?.map(source => <a key={source.url} href={source.url} target="_blank" rel="noreferrer" className="mr-4 inline-block font-semibold text-indigo-600 hover:underline">{source.title} ↗</a>)}
               </div>
             </div>
           ) : (
@@ -427,10 +402,10 @@ export default function QuestionPrepPage({
                 Try structuring your response mentally or out loud using the recommended approach above, then reveal the answer.
               </p>
               <button
-                onClick={() => setShowAnswer(true)}
+                onClick={() => setRevealedQuestionId(currentQ.id)}
                 className="mt-4 px-5 py-2 rounded-lg bg-indigo-600 text-white font-medium text-xs hover:bg-indigo-700 transition-colors shadow-xs"
               >
-                Reveal Answer & Code
+                Reveal answer
               </button>
             </div>
           )}
@@ -440,7 +415,7 @@ export default function QuestionPrepPage({
         <div className="p-6 bg-slate-50 border-t border-slate-200 flex items-center justify-between">
           <button
             onClick={handlePrev}
-            disabled={currentIndex === 0}
+            disabled={!currentQ || currentIndex === 0}
             className="px-4 py-2.5 rounded-lg border border-slate-300 bg-white text-slate-700 font-medium text-xs hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed transition-all flex items-center gap-1.5"
           >
             <ChevronLeft className="w-4 h-4" />
@@ -457,7 +432,7 @@ export default function QuestionPrepPage({
 
           <button
             onClick={handleNext}
-            disabled={currentIndex === activePool.length - 1}
+            disabled={!currentQ || currentIndex >= activePool.length - 1}
             className="px-5 py-2.5 rounded-lg bg-indigo-600 text-white font-medium text-xs hover:bg-indigo-700 disabled:opacity-40 disabled:cursor-not-allowed transition-all flex items-center gap-1.5 shadow-xs"
           >
             <span>Next Question</span>
@@ -466,7 +441,7 @@ export default function QuestionPrepPage({
         </div>
 
       </div>
-
+      ) : <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center"><p className="font-semibold text-slate-700">No questions match these filters.</p><button onClick={() => { setFilterCompany('all'); setFilterCategory('all'); setSearch(''); setFilterDifficulty('all'); setFilterPriority('all'); setCurrentIndex(0); }} className="mt-3 text-sm font-semibold text-indigo-600">Clear filters</button></div>}
     </div>
   );
 }

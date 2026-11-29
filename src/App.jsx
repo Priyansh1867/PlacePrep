@@ -33,7 +33,6 @@ const DailyAttendancePage = lazy(() => import('./pages/DailyAttendancePage'));
 const CrtAttendancePage = lazy(() => import('./pages/CrtAttendancePage'));
 const ReportsExporterPage = lazy(() => import('./pages/ReportsExporterPage'));
 const CurriculumGovernancePage = lazy(() => import('./pages/CurriculumGovernancePage'));
-const DsaPracticePage = lazy(() => import('./pages/DsaPracticePage'));
 const ResumeAtsCheckerPage = lazy(() => import('./pages/ResumeAtsCheckerPage'));
 const AcademicProfilePage = lazy(() => import('./pages/AcademicProfilePage'));
 const MyApplicationsPage = lazy(() => import('./pages/MyApplicationsPage'));
@@ -41,7 +40,8 @@ const StudentOnboardingPage = lazy(() => import('./pages/StudentOnboardingPage')
 const OpportunitiesHubView = lazy(() => import('./components/opportunities/OpportunitiesHubView'));
 
 import { getCompanies, getCurrentUser } from './services/storage';
-import { getRoleDefaultDashboard } from './components/ui/BackNavButton';
+import BackNavButton, { getRoleDefaultDashboard } from './components/ui/BackNavButton';
+import { needsPageBackNavigation, getBackFallback } from './utils/navigation';
 
 const VALID_ROUTES = new Set([
   'gateway', 'home', 'classic-home', 'auth-portal', 'student-onboarding', 'institute-portal', 'placement-portal',
@@ -49,7 +49,7 @@ const VALID_ROUTES = new Set([
   'prep', 'experiences', 'ai-insights', 'mock-interview', 'dashboard', 'academic-records',
   'admin', 'attendance', 'daily-attendance', 'class-attendance', 'crt-attendance',
   'crt-training-attendance', 'reports', 'reports-exporter', 'curriculum-governance',
-  'syllabus-governance', 'dsa-studio', 'dsa-practice', 'resume-ats', 'resume-checker', 'ats-checker',
+  'syllabus-governance', 'resume-ats', 'resume-checker', 'ats-checker',
   'opportunities', 'off-campus', 'hackathons', 'internships'
 ]);
 
@@ -175,11 +175,11 @@ export default function App() {
       return;
     }
     if (portal === 'institute') {
-      setCurrentRoute('institute-portal');
+      handleNavigate('institute-portal');
     } else if (portal === 'placement') {
-      setCurrentRoute('placement-portal');
+      handleNavigate('placement-portal');
     } else if (portal === 'management') {
-      setCurrentRoute('management-portal');
+      handleNavigate('management-portal');
     }
     scrollToTop();
   };
@@ -194,24 +194,24 @@ export default function App() {
   const handleAuthSuccess = (user, portalBranch, targetRoute) => {
     setAuthorizedPortal(portalBranch);
     if (targetRoute) {
-      setCurrentRoute(targetRoute);
+      handleNavigate(targetRoute);
     } else if (portalBranch === 'placement' && user?.role === 'student' && (!user?.onboardingCompleted || user?.onboardingStatus !== 'COMPLETED')) {
-      setCurrentRoute('student-onboarding');
+      handleNavigate('student-onboarding');
     } else if (portalBranch === 'institute') {
-      setCurrentRoute('institute-portal');
+      handleNavigate('institute-portal');
     } else if (portalBranch === 'placement') {
-      setCurrentRoute('placement-portal');
+      handleNavigate('placement-portal');
     } else if (portalBranch === 'management') {
-      setCurrentRoute('management-portal');
+      handleNavigate('management-portal');
     } else {
-      setCurrentRoute('dashboard');
+      handleNavigate('dashboard');
     }
     scrollToTop();
   };
 
   const handleSelectCompany = (company) => {
     setSelectedCompany(company);
-    setCurrentRoute('company-hub');
+    handleNavigate('company-hub');
     scrollToTop();
   };
 
@@ -219,7 +219,7 @@ export default function App() {
     setSelectedRoundType(roundId);
     setSelectedCompany(company);
     setSelectedQuestion(null);
-    setCurrentRoute('prep');
+    handleNavigate('prep');
     scrollToTop();
   };
 
@@ -229,19 +229,19 @@ export default function App() {
     const companies = getCompanies();
     const foundCompany = companies.find(c => c.id === question.companyId);
     if (foundCompany) setSelectedCompany(foundCompany);
-    setCurrentRoute('prep');
+    handleNavigate('prep');
     scrollToTop();
   };
 
   const handleStartMockInterview = (company, round = 'technical') => {
     setMockSessionParams({ company, round });
-    setCurrentRoute('mock-interview');
+    handleNavigate('mock-interview');
     scrollToTop();
   };
 
   const handleViewAiInsights = (company) => {
     setSelectedCompany(company);
-    setCurrentRoute('ai-insights');
+    handleNavigate('ai-insights');
     scrollToTop();
   };
 
@@ -294,6 +294,11 @@ export default function App() {
         <ErrorBoundary resetKey={currentRoute}>
         <Suspense fallback={<div className="pp-route-loading" role="status" aria-live="polite"><span className="pp-loading-mark" aria-hidden="true" /><h2>Opening your workspace</h2><p>Getting your tools ready…</p><div className="pp-loading-grid" aria-hidden="true"><span /><span /><span /></div></div>}>
         <div key={currentRoute} className="pp-route">
+        {needsPageBackNavigation(currentRoute) && (
+          <div className="mx-auto max-w-7xl px-4 pt-5 sm:px-6 lg:px-8">
+            <BackNavButton onBack={() => handleBack(getBackFallback(currentRoute, getCurrentUser()))} label="Back to previous page" showHomeFallback={false} className="!mb-0" />
+          </div>
+        )}
                 
         {/* 1. MASTER HOME PAGE: Portal Gateway (Institute & Placement Options) */}
         {(currentRoute === 'gateway' || currentRoute === 'home') && (
@@ -408,6 +413,7 @@ export default function App() {
         {/* 10. QUESTION PREPARATION & PRACTICE */}
         {currentRoute === 'prep' && (
           <QuestionPrepPage
+            key={selectedQuestion?.id || `${selectedCompany?.id || 'all'}-${selectedRoundType}`}
             initialQuestion={selectedQuestion}
             roundType={selectedRoundType}
             companyId={selectedCompany?.id}
@@ -520,14 +526,6 @@ export default function App() {
         )}
 
         
-        {/* 21. STUDENT-ONLY DSA & CODING PRACTICE STUDIO */}
-        {(currentRoute === 'dsa-studio' || currentRoute === 'dsa-practice') && (
-          <DsaPracticePage
-            onNavigate={handleNavigate}
-            onBack={handleBack}
-            onSelectGlobalQuestion={handleSelectQuestion}
-          />
-        )}
 
         
         {/* 23. MANAGEMENT PORTAL (COLLEGE LOCATION & GEOFENCING) */}

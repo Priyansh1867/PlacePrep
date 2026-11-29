@@ -1,19 +1,21 @@
 import react from '@vitejs/plugin-react'
-import { defineConfig } from 'vite'
+import { defineConfig, loadEnv } from 'vite'
 
-const allowedHost = process.env.VITE_ALLOWED_HOST
-
-export default defineConfig({
-  plugins: [react()],
-  server: {
-    host: '0.0.0.0',
-    port: Number(process.env.VITE_DEV_PORT || 5173),
-    ...(allowedHost ? { allowedHosts: [allowedHost] } : {}),
-    proxy: {
-      '/api': {
-        target: process.env.VITE_API_PROXY_TARGET || 'http://localhost:8082',
-        changeOrigin: true,
-        secure: false,
+export default defineConfig(({ mode }) => {
+  const env = loadEnv(mode, process.cwd(), 'VITE_')
+  const allowedHost = env.VITE_ALLOWED_HOST
+  return {
+    plugins: [react()],
+    server: {
+      host: '0.0.0.0',
+      port: Number(env.VITE_DEV_PORT || 5173),
+      ...(allowedHost ? { allowedHosts: [allowedHost] } : {}),
+      proxy: {
+        '/api': {
+          target: env.VITE_API_PROXY_TARGET || 'http://localhost:8082',
+          changeOrigin: true,
+          secure: false,
+        }
       }
     }
   }

@@ -53,3 +53,15 @@ export const getRoleDefaultDashboardLabel = (user) => {
       return 'Dashboard';
   }
 };
+
+
+// Pages without their own header Back control use the shared route-level control.
+const PAGES_WITHOUT_BACK_CONTROL = new Set([
+  'classic-home', 'dashboard', 'applications', 'selection-tracker',
+  'opportunities', 'off-campus', 'hackathons', 'internships'
+]);
+export const needsPageBackNavigation = route => PAGES_WITHOUT_BACK_CONTROL.has(route);
+export const getBackFallback = (route, user) => {
+  const home = getRoleDefaultDashboard(user);
+  return route === home ? 'gateway' : home;
+};

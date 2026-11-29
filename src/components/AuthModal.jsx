@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   X,
   Mail,
@@ -25,7 +25,7 @@ import PlacePrepLogo from './PlacePrepLogo';
 import Button from './ui/Button';
 import Input from './ui/Input';
 import Select from './ui/Select';
-import { INITIAL_BRANCHES } from '../data/initialAcademicRecords';
+import { SIGNUP_BRANCHES } from '../data/initialAcademicRecords';
 import { DEMO_AUTOFILL_ACCOUNTS, autofillLoginFields } from '../data/demoAutofillAccounts';
 
 const demoAccountIcons = {
@@ -47,9 +47,17 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, triggerBatch
     password: 'password123',
     confirmPassword: 'password123',
     college: 'Indian Institute of Technology',
-    branch: 'Computer Science & Engineering',
+    branch: '',
+    customBranch: '',
     graduationBatch: '2026'
   });
+
+  useEffect(() => {
+    if (isOpen && tab === 'signup') {
+      setFormData(current => ({ ...current, password: '', confirmPassword: '' }));
+      setShowPassword(false);
+    }
+  }, [isOpen, tab]);
 
   if (!isOpen) return null;
 
@@ -128,6 +136,10 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, triggerBatch
       setErrorMsg('Please fill in all mandatory fields.');
       return;
     }
+    if (formData.branch === 'Other' && !formData.customBranch.trim()) {
+      setErrorMsg('Please enter your branch / specialization.');
+      return;
+    }
     if (formData.password.length < 6) {
       setErrorMsg('Password should be at least 6 characters.');
       return;
@@ -149,7 +161,7 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, triggerBatch
         email: formData.email.trim(),
         password: formData.password,
         college: formData.college.trim(),
-        branch: formData.branch.trim(),
+        branch: formData.branch === 'Other' ? formData.customBranch.trim() : formData.branch.trim(),
         graduationBatch: formData.graduationBatch
       });
 
@@ -362,10 +374,22 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, triggerBatch
                 onChange={handleChange}
                 options={[
                   { value: '', label: 'Select your branch' },
-                  ...INITIAL_BRANCHES.map((branch) => ({ value: branch, label: branch }))
+                  ...SIGNUP_BRANCHES.map((branch) => ({ value: branch, label: branch }))
                 ]}
                 required
               />
+
+              {formData.branch === 'Other' && (
+                <Input
+                  label="Enter Your Branch / Specialization"
+                  name="customBranch"
+                  value={formData.customBranch}
+                  onChange={handleChange}
+                  placeholder="e.g. Artificial Intelligence, Aerospace Engineering"
+                  icon={GraduationCap}
+                  required
+                />
+              )}
 
               <div className="grid grid-cols-2 gap-3">
                 <Input
@@ -399,6 +423,7 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, triggerBatch
                   <input
                     type={showPassword ? 'text' : 'password'}
                     name="password"
+                    autoComplete="new-password"
                     value={formData.password}
                     onChange={handleChange}
                     placeholder="••••••••"
@@ -419,6 +444,7 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, triggerBatch
                 label="Confirm Password"
                 type="password"
                 name="confirmPassword"
+                autoComplete="new-password"
                 value={formData.confirmPassword}
                 onChange={handleChange}
                 placeholder="••••••••"

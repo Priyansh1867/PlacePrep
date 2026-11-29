@@ -1,3 +1,5 @@
+import QuestionBankBrowser from '../components/QuestionBankBrowser';
+import { getQuestionBank } from '../services/questionBankService';
 import ProfilePopover from '../components/profile/ProfilePopover';
 import OpportunitiesHubView from '../components/opportunities/OpportunitiesHubView';
 import Toast from '../components/ui/Toast';
@@ -57,7 +59,6 @@ import {
   getInternships,
   getOffCampusCompanies,
   getUpcomingDrives,
-  getInterviewQuestions,
   broadcastPushNotification
 } from '../services/storage';
 import { DriveApi, AttendanceApi, QuestionApi, UserApi, AuthApi, OpportunityApi } from '../services/api';
@@ -69,7 +70,6 @@ import BulkImportModal from '../components/BulkImportModal';
 import ReportsExporterPage from './ReportsExporterPage';
 import CurriculumGovernanceView from '../components/curriculum/CurriculumGovernanceView';
 import FacultyOperationsMonitoringView from '../components/monitoring/FacultyOperationsMonitoringView';
-import DsaPracticePage from './DsaPracticePage';
 import { registerSingleStudent } from '../services/studentRegistrationService';
 import { getAllStudents, syncAcademicRecordsWithDatabase } from '../services/academicRecordsService';
 import UserProfileModal from '../components/profile/UserProfileModal';
@@ -93,7 +93,10 @@ export default function InstitutePortalPage({ onNavigate, onSelectCompany, onSel
     if (currentUser?.role === 'student') return 'upcoming-drives';
     if (currentUser?.role === 'hod') return 'curriculum-governance';
     return 'student-data';
-  }); 
+  });
+  const lastNonMockTab = useRef('upcoming-drives');
+  useEffect(() => { if (activeTab !== 'mock-interview') lastNonMockTab.current = activeTab; }, [activeTab]);
+ 
   // 'student-data', 'curriculum-governance', 'reports-exporter', 'upcoming-drives', 'question-bank', 'crt-attendance', 'class-attendance', 'resume-ats', 'round-details', 'hackathons', 'internships', 'off-campus'
   
   const studentBatch = getGraduationBatch() || '';
@@ -153,7 +156,7 @@ export default function InstitutePortalPage({ onNavigate, onSelectCompany, onSel
     const startIndex = (offCampusPage - 1) * DRIVES_PER_PAGE;
     return offCampusCompanies.slice(startIndex, startIndex + DRIVES_PER_PAGE);
   }, [offCampusCompanies, offCampusPage]);
-  const [questions, setQuestions] = useState(() => getInterviewQuestions() || []);
+  const [questions, setQuestions] = useState(() => getQuestionBank());
 
   const academicMetrics = getProfileMetrics(currentUser);
   const classPercentage = attendancePercentage(classAttendance);
@@ -302,7 +305,7 @@ export default function InstitutePortalPage({ onNavigate, onSelectCompany, onSel
       QuestionApi.getAll()
         .then((liveQuestions) => {
           if (Array.isArray(liveQuestions)) {
-            setQuestions(liveQuestions);
+            setQuestions(getQuestionBank(liveQuestions));
             setIsBackendConnected(true);
           }
         })
@@ -422,7 +425,6 @@ export default function InstitutePortalPage({ onNavigate, onSelectCompany, onSel
       { id: 'reports-exporter', label: 'Reports Exporter', icon: FileSpreadsheet, badge: 'Excel/CSV', roles: ['teacher', 'faculty', 'hod'] },
       { id: 'upcoming-drives', label: 'Upcoming Drives', icon: Briefcase, badge: `${upcomingDrives?.length || 0}`, excludedRoles: ['teacher', 'faculty'] },
       { id: 'question-bank', label: 'Question Bank', icon: HelpCircle, excludedRoles: ['teacher', 'faculty', 'hod'] },
-      { id: 'dsa-studio', label: 'DSA & Coding Practice', icon: Code2, badge: 'Studio', roles: ['student'] },
       { id: 'crt-attendance', label: 'CRT Attendance', icon: CheckSquare, badge: studentCrt?.percentage == null ? 'No records' : `${studentCrt.percentage}%` },
       { id: 'mock-interview', label: 'AI Mock Interview', icon: Bot, badge: 'LIVE', roles: ['student'] },
       { id: 'class-attendance', label: 'Class Attendance', icon: BookOpen },
@@ -1128,122 +1130,22 @@ export default function InstitutePortalPage({ onNavigate, onSelectCompany, onSel
         {/* TAB 3: QUESTION BANK (STUDENTS) */}
         {activeTab === 'question-bank' && (
           <div id="institute-tab-question-bank" className="space-y-6 scroll-mt-24">
-            <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-sm flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
-              <div>
-                <h3 className="font-bold text-slate-900 text-lg">Student Technical & Aptitude Question Bank</h3>
-                <p className="text-xs text-slate-500">Curated high-yield interview questions verified across top campus recruiters.</p>
-              </div>
-
-              <div className="flex items-center gap-3 w-full md:w-auto">
-                <div className="w-full md:w-72">
-                  <SearchBar
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    onClear={() => setSearchQuery('')}
-                    placeholder="Search questions by topic or keyword..."
-                    size="sm"
-                  />
-                </div>
-                {currentUser.role === 'student' && (
-                  <button
-                    onClick={() => setActiveTab('dsa-studio')}
-                    className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold transition shrink-0 flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <Code2 className="w-3.5 h-3.5" />
-                    <span>DSA Studio</span>
-                  </button>
-                )}
-                <button
-                  onClick={() => onNavigate('prep')}
-                  className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-xs font-bold transition shrink-0"
-                >
-                  Full Hub
-                </button>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {questions
-                .filter(q => !searchQuery || q.question.toLowerCase().includes(searchQuery.toLowerCase()) || q.category.toLowerCase().includes(searchQuery.toLowerCase()))
-                .slice(0, 8)
-                .map(q => (
-                  <div
-                    key={q.id}
-                    onClick={() => onSelectQuestion && onSelectQuestion(q)}
-                    className="p-5 rounded-2xl bg-white border border-slate-200 hover:border-indigo-400 hover:shadow-md cursor-pointer transition flex flex-col justify-between group"
-                  >
-                    <div>
-                      <div className="flex items-center justify-between mb-2">
-                        <div className="flex items-center gap-2">
-                          <span className="px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 text-[10px] font-bold uppercase">
-                            {q.companyId}
-                          </span>
-                          <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px] font-semibold">
-                            {q.category}
-                          </span>
-                        </div>
-                        <span className="text-[11px] font-bold text-amber-600 bg-amber-50 px-2 py-0.5 rounded-full">
-                          {q.frequencyScore}% freq
-                        </span>
-                      </div>
-
-                      <h4 className="font-bold text-slate-900 text-sm group-hover:text-indigo-600 transition-colors leading-snug">
-                        {q.question}
-                      </h4>
-                    </div>
-
-                    <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-indigo-600 font-bold">
-                      <span>Practice Answer</span>
-                      <ChevronRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
-                    </div>
-                  </div>
-                ))}
-            </div>
+            <QuestionBankBrowser questions={questions} onSelectQuestion={onSelectQuestion} onOpenPractice={() => onNavigate('prep')} />
           </div>
         )}
 
-        {/* TAB: DSA & CODING PRACTICE STUDIO (STUDENT ONLY) */}
-        {activeTab === 'dsa-studio' && (
-          <div className="space-y-6">
-            <DsaPracticePage
-              onNavigate={onNavigate}
-              onSelectGlobalQuestion={onSelectQuestion}
-            />
-          </div>
-        )}
 
         {/* TAB: AI MOCK INTERVIEW (STUDENT ONLY) - EMBEDDED LIVE WORKSPACE */}
         {activeTab === 'mock-interview' && (
           <div className="space-y-6">
-            <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 rounded-3xl p-6 sm:p-8 text-white border border-indigo-800/50 shadow-xl flex flex-col md:flex-row md:items-center justify-between gap-4">
-              <div className="flex items-center gap-4">
-                <div className="w-14 h-14 rounded-2xl bg-indigo-600 flex items-center justify-center text-white shrink-0 shadow-lg border border-white/20">
-                  <Bot className="w-7 h-7" />
-                </div>
-                <div>
-                  <div className="flex items-center gap-2.5">
-                    <h3 className="text-xl font-extrabold text-white">AI Mock Interview Simulator</h3>
-                    <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-                      <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping" />
-                      LIVE
-                    </span>
-                  </div>
-                  <p className="text-xs text-indigo-200 mt-1">
-                    Conduct real-time technical, HR, or company rounds with AI voice/text evaluation, instant scoring, and comprehensive feedback.
-                  </p>
-                </div>
-              </div>
-            </div>
-
-            <div className="bg-white rounded-3xl border border-slate-200 overflow-hidden shadow-sm">
               <MockInterviewPage
                 initialRound="technical"
+                onBack={() => setActiveTab(lastNonMockTab.current)}
                 onFinish={() => {
                   setActiveTab('upcoming-drives');
                   try { window.scrollTo({ top: 0, behavior: 'smooth' }); } catch {}
                 }}
               />
-            </div>
           </div>
         )}
         {activeTab === 'master-timetable' && (

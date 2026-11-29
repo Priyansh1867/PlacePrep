@@ -7,8 +7,11 @@ export const INITIAL_BRANCHES = [
   'Electronics and Communication Engineering',
   'Electrical and Electronics Engineering',
   'Mechanical Engineering',
-  'Civil Engineering'
+  'Civil Engineering',
+  'Artificial Intelligence and Data Science'
 ];
+
+export const SIGNUP_BRANCHES = [...INITIAL_BRANCHES, 'Other'];
 
 export const INITIAL_COURSES = [
   'B.Tech (Bachelor of Technology)',

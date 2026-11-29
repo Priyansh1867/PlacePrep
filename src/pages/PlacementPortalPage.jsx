@@ -51,7 +51,10 @@ import {
   Compass,
   Mail,
   School,
-  Trash2
+  Trash2,
+  Star,
+  X,
+  Info
 } from 'lucide-react';
 import {
   getCurrentUser,
@@ -342,8 +345,38 @@ export default function PlacementPortalPage({ onNavigate, onSelectCompany, onSel
     rating: 5,
     difficulty: 'Moderate',
     comments: '',
+    categoryFeedback: {},
     category: isStudent ? 'Student Feedback' : 'Recruiter Assessment'
   });
+
+  useEffect(() => {
+    if (!isFeedbackModalOpen) return;
+    const previousFocus = document.activeElement;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const handleFeedbackKeys = (event) => {
+      if (event.key === 'Escape') setIsFeedbackModalOpen(false);
+      if (event.key !== 'Tab') return;
+      const dialog = document.querySelector('[aria-labelledby="placement-feedback-title"]');
+      const controls = dialog?.querySelectorAll('button:not(:disabled), select, textarea, input:checked');
+      if (!controls?.length) return;
+      const first = controls[0];
+      const last = controls[controls.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener('keydown', handleFeedbackKeys);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      document.removeEventListener('keydown', handleFeedbackKeys);
+      previousFocus?.focus();
+    };
+  }, [isFeedbackModalOpen]);
 
   const [toastMessage, setToastMessage] = useState('');
 
@@ -646,21 +679,26 @@ export default function PlacementPortalPage({ onNavigate, onSelectCompany, onSel
 
   const handleSubmitFeedback = (e) => {
     e.preventDefault();
-    if (!feedbackForm.comments) return;
+    const categoryFeedback = Object.fromEntries(
+      ['Interview', 'HR', 'Technical', 'Company', 'Management'].map(category => [category, (feedbackForm.categoryFeedback[category] || '').trim()])
+    );
+    const comments = Object.entries(categoryFeedback).filter(([, value]) => value).map(([category, value]) => `${category}: ${value}`).join('\n\n');
+    if (!feedbackForm.companyName || !comments) return;
     const newEntry = {
       companyName: feedbackForm.companyName,
       driveDate: new Date().toISOString().split('T')[0],
       status: 'Feedback Logged',
+      categoryFeedback,
       studentRatingAvg: isStudent ? feedbackForm.rating : 4.8,
-      studentFeedbackSummary: isStudent ? feedbackForm.comments : 'Candidate appreciated smooth coordination.',
+      studentFeedbackSummary: isStudent ? comments : 'Candidate appreciated smooth coordination.',
       tpoAssessment: 'Acknowledged by TPO cell. Logged for quarterly placement review.',
       companyRecruiterRating: isRecruiter ? feedbackForm.rating : 4.5,
-      companyRecruiterComments: isRecruiter ? feedbackForm.comments : 'Candidate aptitude was strong.'
+      companyRecruiterComments: isRecruiter ? comments : 'Candidate aptitude was strong.'
     };
     const updated = addFeedbackLoopEntry(newEntry);
     setFeedbackLoop(updated);
     setIsFeedbackModalOpen(false);
-    setFeedbackForm({ companyName: '', rating: 5, difficulty: 'Moderate', comments: '', category: isStudent ? 'Student Feedback' : 'Recruiter Assessment' });
+    setFeedbackForm({ companyName: '', rating: 5, difficulty: 'Moderate', comments: '', categoryFeedback: {}, category: isStudent ? 'Student Feedback' : 'Recruiter Assessment' });
     showToast('Feedback submitted and recorded into TPO intelligence loop!');
   };
 
@@ -2261,73 +2299,81 @@ export default function PlacementPortalPage({ onNavigate, onSelectCompany, onSel
       {/* MODAL: SUBMIT PLACEMENT FEEDBACK                                          */}
       {/* ========================================================================= */}
       {isFeedbackModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
-          <div className="bg-white rounded-3xl p-6 sm:p-8 max-w-lg w-full border border-slate-200 shadow-2xl relative">
-            <h3 className="text-xl font-black text-slate-900 mb-1">
-              {isStudent ? 'Submit Student Placement Feedback' : isRecruiter ? 'Submit Recruiter Assessment' : 'Log Placement Feedback'}
-            </h3>
-            <p className="text-xs text-slate-500 mb-4">
-              Your evaluation feeds directly into the continuous quality improvement loop.
-            </p>
-
-            <form onSubmit={handleSubmitFeedback} className="space-y-3 text-xs">
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Company Drive</label>
-                  <select
-                    value={feedbackForm.companyName}
-                    onChange={(e) => setFeedbackForm({ ...feedbackForm, companyName: e.target.value })}
-                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs focus:outline-none focus:border-emerald-500"
-                  >
-
-
-
-
-                  </select>
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Overall Rating (1 to 5)</label>
-                  <select
-                    value={feedbackForm.rating}
-                    onChange={(e) => setFeedbackForm({ ...feedbackForm, rating: parseFloat(e.target.value) })}
-                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs focus:outline-none focus:border-emerald-500"
-                  >
-                    <option value={5}>â­â­â­â­â­ (5 - Exceptional)</option>
-                    <option value={4}>â­â­â­â­ (4 - Very Good)</option>
-                    <option value={3}>â­â­â­ (3 - Average)</option>
-                    <option value={2}>â­â­ (2 - Needs Improvement)</option>
-                    <option value={1}>â­ (1 - Unsatisfactory)</option>
-                  </select>
-                </div>
-              </div>
-
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-3 sm:p-6">
+          <div role="dialog" aria-modal="true" aria-labelledby="placement-feedback-title" aria-describedby="placement-feedback-description" className="relative max-h-[92dvh] w-full max-w-2xl overflow-y-auto rounded-3xl border border-slate-200 bg-white shadow-2xl">
+            <button type="button" onClick={() => setIsFeedbackModalOpen(false)} aria-label="Close feedback form" className="absolute right-4 top-4 rounded-lg p-2 text-slate-500 transition hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-emerald-600">
+              <X size={22} />
+            </button>
+            <header className="flex items-start gap-3 border-b border-slate-100 px-5 py-4 pr-14 sm:px-7 sm:pr-14">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700"><MessageSquare size={22} /></div>
               <div>
-                <label className="block font-semibold text-slate-700 mb-1">Detailed Remarks / Feedback *</label>
-                <textarea
-                  rows="4"
-                  required
-                  value={feedbackForm.comments}
-                  onChange={(e) => setFeedbackForm({ ...feedbackForm, comments: e.target.value })}
-                  placeholder={isStudent ? 'Describe your online test experience, problem types, and interview atmosphere...' : 'Evaluate candidate depth, coding cleanliness, and soft skills...'}
-                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs focus:outline-none focus:border-emerald-500"
-                />
+                <h3 id="placement-feedback-title" className="text-lg font-bold tracking-tight text-slate-900 sm:text-xl">Placement feedback</h3>
+                <p id="placement-feedback-description" className="mt-0.5 text-xs leading-relaxed text-slate-500">Share your experience with your placement team.</p>
               </div>
+            </header>
 
-              <div className="flex justify-end gap-2 pt-4">
-                <button
-                  type="button"
-                  onClick={() => setIsFeedbackModalOpen(false)}
-                  className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-md"
-                >
-                  Submit to TPO Loop
-                </button>
+            <form onSubmit={handleSubmitFeedback} className="px-5 py-4 sm:px-7">
+              <label htmlFor="feedback-company" className="mb-2 block text-sm font-semibold text-slate-900">Company drive <span className="text-red-600">*</span></label>
+              <div className="relative">
+                <Building2 aria-hidden="true" size={19} className="pointer-events-none absolute left-3.5 top-2.5 text-slate-500" />
+                <select id="feedback-company" autoFocus required value={feedbackForm.companyName} onChange={(e) => setFeedbackForm({ ...feedbackForm, companyName: e.target.value })} className="h-10 w-full appearance-none rounded-xl border border-slate-300 bg-white pl-11 pr-10 text-sm text-slate-700 outline-none transition focus:border-emerald-600 focus:ring-2 focus:ring-emerald-100">
+                  <option value="" disabled>Select a company drive</option>
+                  {[...new Set(drives.map(drive => drive.companyName).filter(Boolean))].map(company => <option key={company} value={company}>{company}</option>)}
+                </select>
+                <ChevronDown aria-hidden="true" size={18} className="pointer-events-none absolute right-3.5 top-3 text-slate-500" />
               </div>
+              {drives.length === 0 && <p className="mt-2 text-xs text-slate-500">No company drives are available for feedback yet.</p>}
+
+              <fieldset className="mt-4">
+                <legend className="text-sm font-semibold text-slate-900">Overall experience <span className="text-red-600">*</span></legend>
+                <div className="mt-2 grid grid-cols-5 gap-1.5 sm:gap-3">
+                  {['Poor', 'Fair', 'Good', 'Very good', 'Excellent'].map((label, index) => {
+                    const rating = index + 1;
+                    const selected = feedbackForm.rating === rating;
+                    return (
+                      <label key={rating} className="relative cursor-pointer">
+                        <input type="radio" name="placement-rating" value={rating} checked={selected} onChange={() => setFeedbackForm({ ...feedbackForm, rating })} className="peer sr-only" />
+                        <span className={`flex min-h-16 flex-col items-center justify-center gap-1 rounded-xl border px-1 py-2 transition peer-focus-visible:ring-2 peer-focus-visible:ring-emerald-600 peer-focus-visible:ring-offset-2 sm:min-h-16 ${selected ? 'border-emerald-600 bg-emerald-50 ring-1 ring-emerald-600' : 'border-slate-300 bg-white hover:border-emerald-400 hover:bg-slate-50'}`}>
+                          <Star aria-hidden="true" size={16} className={selected ? 'fill-emerald-600 text-emerald-600' : 'text-slate-500'} />
+                          <span className="text-base font-bold text-slate-900">{rating}</span>
+                          <span className="text-center text-[10px] leading-tight text-slate-600 sm:text-xs">{label}</span>
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </fieldset>
+
+              <fieldset className="mt-4">
+                <legend className="text-sm font-semibold text-slate-900">Feedback by category</legend>
+                <p id="feedback-category-help" className="mt-1 text-xs text-slate-500">Fill in at least one category that applies to your experience.</p>
+                <div className="mt-3 space-y-2.5">
+                  {[
+                    ['Interview', 'Interview process, questions, and overall experience...'],
+                    ['HR', 'HR interaction, communication, and role clarity...'],
+                    ['Technical', 'Technical questions, coding tasks, and difficulty...'],
+                    ['Company', 'Company information, role expectations, and recruitment experience...'],
+                    ['Management', 'Scheduling, coordination, facilities, and support...']
+                  ].map(([category, placeholder]) => (
+                    <div key={category} className="grid gap-1.5 sm:grid-cols-[100px_minmax(0,1fr)] sm:items-start sm:gap-4">
+                      <label htmlFor={`feedback-${category.toLowerCase()}`} className="text-sm font-semibold text-slate-700 sm:pt-3">{category}</label>
+                      <div className="relative">
+                        <textarea id={`feedback-${category.toLowerCase()}`} aria-describedby="feedback-category-help" rows={2} maxLength={1000} value={feedbackForm.categoryFeedback[category] || ''} onChange={(e) => setFeedbackForm(prev => ({ ...prev, categoryFeedback: { ...prev.categoryFeedback, [category]: e.target.value } }))} placeholder={placeholder} className="block min-h-[76px] w-full resize-y rounded-xl border border-slate-200 bg-slate-50/50 px-3 pb-6 pt-2.5 text-sm leading-relaxed text-slate-700 outline-none transition placeholder:text-slate-400 focus:border-emerald-600 focus:bg-white focus:ring-2 focus:ring-emerald-100" />
+                        <span className="pointer-events-none absolute bottom-1.5 right-3 text-[10px] tabular-nums text-slate-400">{(feedbackForm.categoryFeedback[category] || '').length} / 1000</span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                <p className="mt-2 flex items-start gap-2 text-xs leading-relaxed text-slate-500"><Info aria-hidden="true" size={14} className="shrink-0" />Please avoid sharing passwords or sensitive personal details.</p>
+              </fieldset>
+
+              <footer className="mt-4 flex flex-col gap-3 border-t border-slate-200 pt-4 sm:flex-row sm:items-center sm:justify-between">
+                <p className="flex items-center gap-2 text-xs text-slate-500"><ShieldCheck aria-hidden="true" size={21} className="shrink-0 text-emerald-700" />Shared with your placement team</p>
+                <div className="flex justify-end gap-3">
+                  <button type="button" onClick={() => setIsFeedbackModalOpen(false)} className="rounded-xl border border-slate-300 bg-white px-5 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 focus-visible:outline-emerald-600">Cancel</button>
+                  <button type="submit" disabled={!feedbackForm.companyName || !Object.values(feedbackForm.categoryFeedback).some(value => value.trim())} className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-emerald-700 focus-visible:outline-emerald-600 focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-50">Submit feedback <ArrowRight aria-hidden="true" size={18} /></button>
+                </div>
+              </footer>
             </form>
           </div>
         </div>

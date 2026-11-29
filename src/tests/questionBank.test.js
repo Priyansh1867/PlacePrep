@@ -58,3 +58,19 @@ test('aptitude worked examples agree with representative independent calculation
   assert.match(find('both are aces'), /1\/221/);
   assert.match(find('3:30'), /75 degrees/);
 });
+
+
+test('merged practice normalization preserves curated category and solution metadata', async () => {
+  const { normalizeQuestionBankItem } = await import('../services/questionBankService.js');
+  const bank = getQuestionBank();
+  for (const section of ['HR', 'Managerial', 'Aptitude', 'Coding']) {
+    const original = bank.find(q => q.section === section);
+    const normalized = normalizeQuestionBankItem(original);
+    assert.equal(normalized.section, section);
+    assert.equal(normalized.explanation, original.suggestedAnswer);
+    assert.equal(normalized.frequencyScore, null);
+    assert.equal(normalized.type, { HR: 'HR', Managerial: 'MANAGERIAL', Aptitude: 'APTITUDE', Coding: 'CODING' }[section]);
+    if (section === 'Aptitude') assert.equal(normalized.options, null);
+    if (section === 'Coding') assert.equal(normalized.example, original.example);
+  }
+});

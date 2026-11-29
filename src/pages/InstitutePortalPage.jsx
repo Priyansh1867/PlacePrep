@@ -42,11 +42,15 @@ import {
   ShieldCheck,
   LogOut,
   UserCheck,
+  UserPlus,
   Compass,
   Radio,
   CalendarClock
 } from 'lucide-react';
 import StudentMasterTimetableView from '../components/timetable/StudentMasterTimetableView';
+import RegisterFacultyModal from '../components/hod/RegisterFacultyModal';
+import FacultyBulkImportModal from '../components/hod/FacultyBulkImportModal';
+import DepartmentFacultyManagementView from '../components/hod/DepartmentFacultyManagementView';
 import {
   getCurrentUser,
   getGraduationBatch,
@@ -91,7 +95,7 @@ export default function InstitutePortalPage({ onNavigate, onSelectCompany, onSel
   }, []);
   const [activeTab, setActiveTab] = useState(() => {
     if (currentUser?.role === 'student') return 'upcoming-drives';
-    if (currentUser?.role === 'hod') return 'curriculum-governance';
+    if (currentUser?.role === 'hod') return 'faculty-management';
     return 'student-data';
   });
   const lastNonMockTab = useRef('upcoming-drives');
@@ -356,9 +360,11 @@ export default function InstitutePortalPage({ onNavigate, onSelectCompany, onSel
   };
 
 
-  // Student Registration Modal Form State
+  // Student & Faculty Registration Modal Form State
   const [isRegisterStudentModalOpen, setIsRegisterStudentModalOpen] = useState(false);
   const [isBulkImportModalOpen, setIsBulkImportModalOpen] = useState(false);
+  const [isRegisterFacultyModalOpen, setIsRegisterFacultyModalOpen] = useState(false);
+  const [isFacultyBulkImportModalOpen, setIsFacultyBulkImportModalOpen] = useState(false);
   const [newStudentForm, setNewStudentForm] = useState({
     name: '',
     email: '',
@@ -420,6 +426,7 @@ export default function InstitutePortalPage({ onNavigate, onSelectCompany, onSel
       { id: 'master-timetable', label: 'Master Timetable', icon: CalendarClock, badge: 'Schedule', roles: ['student'] },
       { id: 'timetable', label: 'Master Timetable', icon: CalendarClock, badge: 'Schedule', roles: ['teacher', 'faculty', 'hod'] },
       { id: 'student-data', label: 'Student Data', icon: Users, badge: 'Profile', roles: ['teacher', 'faculty', 'hod'] },
+      { id: 'faculty-management', label: 'Faculty Management', icon: UserCheck, badge: 'Roster', roles: ['hod'] },
       { id: 'curriculum-governance', label: 'Curriculum & Syllabus Governance', icon: GraduationCap, badge: 'Department Academic Progress', roles: ['hod'] },
       { id: 'faculty-monitoring', label: 'Faculty Operations Monitoring', icon: ShieldCheck, badge: 'Live Audit', roles: ['hod'] },
       { id: 'reports-exporter', label: 'Reports Exporter', icon: FileSpreadsheet, badge: 'Excel/CSV', roles: ['teacher', 'faculty', 'hod'] },
@@ -503,29 +510,56 @@ export default function InstitutePortalPage({ onNavigate, onSelectCompany, onSel
                 Academic & Training Operations Hub
               </h1>
               <p className="text-xs sm:text-sm text-indigo-200 mt-1 max-w-2xl">
-                Logged in as <strong className="text-white">{currentUser.name}</strong> • Role: <span className="inline-block px-2 py-0.5 rounded-md bg-indigo-500/30 text-indigo-100 font-bold uppercase text-[11px]">{currentUser.role || 'STUDENT'}</span> • Batch: <strong className="text-amber-300">{studentBatch}</strong>
+                Logged in as <strong className="text-white">{currentUser.name}</strong> • Role: <span className="inline-block px-2 py-0.5 rounded-md bg-indigo-500/30 text-indigo-100 font-bold uppercase text-[11px]">{currentUser.role || 'STUDENT'}</span>
+                {currentUser.role === 'student' ? (
+                  <> • Batch: <strong className="text-amber-300">{studentBatch}</strong></>
+                ) : (
+                  <> • Department: <strong className="text-amber-300">{currentUser.department || currentUser.branch || 'Computer Science & Engineering'}</strong></>
+                )}
               </p>
             </div>
 
             {/* Right Side: Quick Action & Profile Component */}
             <div className="flex items-center gap-3 shrink-0">
-              <button
-                onClick={() => setIsRegisterStudentModalOpen(true)}
-                className="hidden sm:flex px-3.5 py-2.5 rounded-2xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs shadow-md transition items-center gap-1.5 cursor-pointer border border-indigo-400/30"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>Register Student</span>
-              </button>
-              {currentUser.role !== 'student' && (
-                <button
-                  type="button"
-                  onClick={() => setIsBulkImportModalOpen(true)}
-                  className="hidden sm:flex px-3.5 py-2.5 rounded-2xl bg-white/10 hover:bg-white/20 text-white font-bold text-xs border border-white/20 shadow-md transition items-center gap-1.5 cursor-pointer"
-                >
-                  <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-400" />
-                  <span>Bulk Import</span>
-                </button>
-              )}
+              {currentUser.role === 'hod' ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setIsRegisterFacultyModalOpen(true)}
+                    className="hidden sm:flex px-3.5 py-2.5 rounded-2xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs shadow-md transition items-center gap-1.5 cursor-pointer border border-indigo-400/30"
+                  >
+                    <UserPlus className="w-3.5 h-3.5" />
+                    <span>Register Faculty</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setIsFacultyBulkImportModalOpen(true)}
+                    className="hidden sm:flex px-3.5 py-2.5 rounded-2xl bg-white/10 hover:bg-white/20 text-white font-bold text-xs border border-white/20 shadow-md transition items-center gap-1.5 cursor-pointer"
+                  >
+                    <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-400" />
+                    <span>Bulk Import</span>
+                  </button>
+                </>
+              ) : currentUser.role !== 'student' ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setIsRegisterStudentModalOpen(true)}
+                    className="hidden sm:flex px-3.5 py-2.5 rounded-2xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs shadow-md transition items-center gap-1.5 cursor-pointer border border-indigo-400/30"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Register Student</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setIsBulkImportModalOpen(true)}
+                    className="hidden sm:flex px-3.5 py-2.5 rounded-2xl bg-white/10 hover:bg-white/20 text-white font-bold text-xs border border-white/20 shadow-md transition items-center gap-1.5 cursor-pointer"
+                  >
+                    <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-400" />
+                    <span>Bulk Import</span>
+                  </button>
+                </>
+              ) : null}
 
               {/* Dedicated Top-Right Profile Pill & Dropdown */}
               <div className="relative z-50">
@@ -649,24 +683,47 @@ export default function InstitutePortalPage({ onNavigate, onSelectCompany, onSel
 
           {/* Quick Metrics Bar */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 mt-6 pt-6 border-t border-indigo-800/60 text-xs relative z-0">
-            <div>
-              <span className="text-indigo-300 block">CRT Attendance:</span>
-              <span className={`font-black text-base ${studentCrt.percentage >= 75 ? 'text-emerald-400' : 'text-rose-400'}`}>
-                {crtLabel}
-              </span>
-            </div>
-            <div>
-              <span className="text-indigo-300 block">Class Attendance:</span>
-              <span className="font-black text-base text-white">{displayValue(classPercentage, '% Average')}</span>
-            </div>
-            <div>
-              <span className="text-indigo-300 block">Resume ATS Score:</span>
-              <span className="font-black text-base text-emerald-400">{resumeStatus.atsScore} / 100</span>
-            </div>
-            <div>
-              <span className="text-indigo-300 block">Active Drives:</span>
-              <span className="font-black text-base text-amber-300">{upcomingDrives.length} Verified</span>
-            </div>
+            {currentUser.role === 'hod' ? (
+              <>
+                <div>
+                  <span className="text-indigo-300 block">Department:</span>
+                  <span className="font-black text-base text-white">{currentUser.department || currentUser.branch || 'CSE'}</span>
+                </div>
+                <div>
+                  <span className="text-indigo-300 block">Faculty Governance:</span>
+                  <span className="font-black text-base text-emerald-400">Department Active</span>
+                </div>
+                <div>
+                  <span className="text-indigo-300 block">Syllabus Audit:</span>
+                  <span className="font-black text-base text-amber-300">Compliant</span>
+                </div>
+                <div>
+                  <span className="text-indigo-300 block">Active Drives:</span>
+                  <span className="font-black text-base text-emerald-400">{upcomingDrives.length} Verified</span>
+                </div>
+              </>
+            ) : (
+              <>
+                <div>
+                  <span className="text-indigo-300 block">CRT Attendance:</span>
+                  <span className={`font-black text-base ${studentCrt.percentage >= 75 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                    {crtLabel}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-indigo-300 block">Class Attendance:</span>
+                  <span className="font-black text-base text-white">{displayValue(classPercentage, '% Average')}</span>
+                </div>
+                <div>
+                  <span className="text-indigo-300 block">Resume ATS Score:</span>
+                  <span className="font-black text-base text-emerald-400">{resumeStatus.atsScore} / 100</span>
+                </div>
+                <div>
+                  <span className="text-indigo-300 block">Active Drives:</span>
+                  <span className="font-black text-base text-amber-300">{upcomingDrives.length} Verified</span>
+                </div>
+              </>
+            )}
           </div>
         </div>
 
@@ -816,27 +873,54 @@ export default function InstitutePortalPage({ onNavigate, onSelectCompany, onSel
             <div className="lg:col-span-2 space-y-6">
               
               {/* Registration Form Banner */}
-              <div className="bg-gradient-to-r from-indigo-50 to-purple-50 p-6 rounded-3xl border border-indigo-100 flex items-center justify-between gap-4">
-                <div>
-                  <h4 className="font-extrabold text-slate-900 text-sm">New Student Enrollment & Data Ingestion</h4>
-                  <p className="text-xs text-slate-600 mt-1">Register new candidates to verify credentials for on-campus and off-campus drive eligibility.</p>
+              {currentUser.role === 'hod' ? (
+                <div className="bg-gradient-to-r from-indigo-50 via-purple-50 to-pink-50 p-6 rounded-3xl border border-indigo-100 flex items-center justify-between gap-4">
+                  <div>
+                    <h4 className="font-extrabold text-slate-900 text-sm">Department Faculty Recruitment & Onboarding</h4>
+                    <p className="text-xs text-slate-600 mt-1">
+                      Register and manage faculty members for your department ({currentUser.branch || 'Department'}). All faculty will be locked to your department.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      onClick={() => setIsRegisterFacultyModalOpen(true)}
+                      className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs shadow-sm transition flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <UserPlus className="w-3.5 h-3.5" />
+                      <span>Register Faculty</span>
+                    </button>
+                    <button
+                      onClick={() => setIsFacultyBulkImportModalOpen(true)}
+                      className="px-4 py-2 rounded-xl bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-200 font-bold text-xs shadow-xs transition flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <FileSpreadsheet className="w-3.5 h-3.5 text-indigo-600" />
+                      <span>Bulk Import Faculty</span>
+                    </button>
+                  </div>
                 </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  <button
-                    onClick={() => setIsRegisterStudentModalOpen(true)}
-                    className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs shadow-sm transition"
-                  >
-                    Register Form
-                  </button>
-                  <button
-                    onClick={() => setIsBulkImportModalOpen(true)}
-                    className="px-4 py-2 rounded-xl bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-200 font-bold text-xs shadow-xs transition flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <FileSpreadsheet className="w-3.5 h-3.5 text-indigo-600" />
-                    <span>Bulk Import (.xlsx / .csv)</span>
-                  </button>
+              ) : currentUser.role !== 'student' ? (
+                <div className="bg-gradient-to-r from-indigo-50 to-purple-50 p-6 rounded-3xl border border-indigo-100 flex items-center justify-between gap-4">
+                  <div>
+                    <h4 className="font-extrabold text-slate-900 text-sm">New Student Enrollment & Data Ingestion</h4>
+                    <p className="text-xs text-slate-600 mt-1">Register new candidates to verify credentials for on-campus and off-campus drive eligibility.</p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      onClick={() => setIsRegisterStudentModalOpen(true)}
+                      className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs shadow-sm transition"
+                    >
+                      Register Form
+                    </button>
+                    <button
+                      onClick={() => setIsBulkImportModalOpen(true)}
+                      className="px-4 py-2 rounded-xl bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-200 font-bold text-xs shadow-xs transition flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <FileSpreadsheet className="w-3.5 h-3.5 text-indigo-600" />
+                      <span>Bulk Import (.xlsx / .csv)</span>
+                    </button>
+                  </div>
                 </div>
-              </div>
+              ) : null}
 
               {/* Attendance & Training Checklist */}
               <div className="bg-white rounded-3xl p-6 border border-slate-200 shadow-sm">
@@ -1148,11 +1232,6 @@ export default function InstitutePortalPage({ onNavigate, onSelectCompany, onSel
               />
           </div>
         )}
-        {activeTab === 'master-timetable' && (
-          <div id="institute-tab-master-timetable" className="space-y-6 scroll-mt-24">
-            <StudentMasterTimetableView currentUser={currentUser} />
-          </div>
-        )}
         {activeTab === 'timetable' && (
           <div id="institute-tab-timetable" className="space-y-6 scroll-mt-24">
             <TimetableManagementView currentUser={currentUser} />
@@ -1406,6 +1485,17 @@ export default function InstitutePortalPage({ onNavigate, onSelectCompany, onSel
           </div>
         )}
 
+        {/* TAB: DEPARTMENT FACULTY MANAGEMENT (HOD ONLY) */}
+        {activeTab === 'faculty-management' && (
+          <div id="institute-tab-faculty-management" className="space-y-6 scroll-mt-24">
+            <DepartmentFacultyManagementView
+              currentUser={currentUser}
+              onOpenRegisterModal={() => setIsRegisterFacultyModalOpen(true)}
+              onOpenBulkImportModal={() => setIsFacultyBulkImportModalOpen(true)}
+            />
+          </div>
+        )}
+
       </div>
 
       {/* STUDENT REGISTRATION MODAL */}
@@ -1549,6 +1639,26 @@ export default function InstitutePortalPage({ onNavigate, onSelectCompany, onSel
         isOpen={isFullProfileModalOpen}
         onClose={() => setIsFullProfileModalOpen(false)}
         onProfileUpdated={() => setCurrentUser(getCurrentUser() || {})}
+      />
+
+      {/* FACULTY REGISTRATION MODAL (HOD ONLY) */}
+      <RegisterFacultyModal
+        isOpen={isRegisterFacultyModalOpen}
+        onClose={() => setIsRegisterFacultyModalOpen(false)}
+        currentUser={currentUser}
+        onSuccess={(newFaculty) => {
+          showToast(`Faculty member ${newFaculty?.fullName || ''} registered successfully in ${newFaculty?.department || ''}!`);
+        }}
+      />
+
+      {/* FACULTY BULK IMPORT MODAL (HOD ONLY) */}
+      <FacultyBulkImportModal
+        isOpen={isFacultyBulkImportModalOpen}
+        onClose={() => setIsFacultyBulkImportModalOpen(false)}
+        currentUser={currentUser}
+        onImportSuccess={(summary) => {
+          showToast(`Bulk imported ${summary?.successCount || 0} faculty members into ${summary?.department || ''}!`);
+        }}
       />
 
       {/* Toast Notification */}

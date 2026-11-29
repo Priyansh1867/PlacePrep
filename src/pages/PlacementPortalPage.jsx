@@ -114,7 +114,16 @@ export default function PlacementPortalPage({ onNavigate, onSelectCompany, onSel
   const isDirector = activeRole === 'director';
   const isStudent = activeRole === 'student';
 
-  const [activeTab, setActiveTab] = useState('drives');
+  const [activeTab, setActiveTab] = useState(() => {
+    if (['hr', 'recruiter'].includes(rawRole)) return 'live-sessions';
+    return 'drives';
+  });
+
+  useEffect(() => {
+    if (isRecruiter && ['drives', 'reports-exporter', 'eligibility-criteria', 'internships', 'off-campus'].includes(activeTab)) {
+      setActiveTab('live-sessions');
+    }
+  }, [isRecruiter, activeTab]);
 
   // Reset scroll to top on portal tab change so SearchBar and top content stay in view
   useEffect(() => {
@@ -340,8 +349,10 @@ export default function PlacementPortalPage({ onNavigate, onSelectCompany, onSel
   });
 
   const [isFeedbackModalOpen, setIsFeedbackModalOpen] = useState(false);
+  const [feedbackError, setFeedbackError] = useState('');
   const [feedbackForm, setFeedbackForm] = useState({
     companyName: '',
+    driveId: '',
     rating: 5,
     difficulty: 'Moderate',
     comments: '',
@@ -404,13 +415,42 @@ export default function PlacementPortalPage({ onNavigate, onSelectCompany, onSel
   // Tab definitions strictly mapped to user's RBAC matrix table:
   // - Student has âŒ on Reports Exporter -> Filtered out for student
   // - Recruiter has âŒ on Off-Campus Finder -> Filtered out for recruiter
+  // Authenticated Recruiter Organization & Company Association
+  const recruiterCompany = useMemo(() => {
+    if (!isRecruiter) return '';
+    return (currentUser?.company || currentUser?.badge || currentUser?.organization || currentUser?.branch || '').trim();
+  }, [isRecruiter, currentUser]);
+
+  const recruiterFeedbackDrives = useMemo(() => {
+    if (!isRecruiter) return drives;
+    if (!recruiterCompany) return [];
+    const target = recruiterCompany.toLowerCase();
+    return drives.filter(d => {
+      const cName = (d.companyName || '').toLowerCase().trim();
+      const cId = (d.companyId || '').toLowerCase().trim();
+      return cName === target || cId === target || cName.includes(target) || target.includes(cName);
+    });
+  }, [drives, isRecruiter, recruiterCompany]);
+
+  const recruiterFeedbackList = useMemo(() => {
+    if (!isRecruiter) return feedbackLoop;
+    if (!recruiterCompany) return [];
+    const target = recruiterCompany.toLowerCase();
+    return feedbackLoop.filter(item => {
+      const cName = (item.companyName || '').toLowerCase().trim();
+      const cId = (item.companyId || '').toLowerCase().trim();
+      return cName === target || cId === target || cName.includes(target) || target.includes(cName);
+    });
+  }, [feedbackLoop, isRecruiter, recruiterCompany]);
+
   const allNavTabs = [
     {
       id: 'drives',
       label: '1. Upcoming Drives',
       icon: Briefcase,
       badge: `${drives.length} Drives`,
-      description: isStudent ? 'Eligible corporate hiring drives & active applications' : 'Schedule, packages, parameters and company drives'
+      description: isStudent ? 'Eligible corporate hiring drives & active applications' : 'Schedule, packages, parameters and company drives',
+      excludedRoles: ['hr', 'recruiter']
     },
     {
       id: 'reports-exporter',
@@ -418,18 +458,19 @@ export default function PlacementPortalPage({ onNavigate, onSelectCompany, onSel
       icon: FileSpreadsheet,
       badge: 'Excel / CSV',
       description: 'Audit logs, placement census & eligible candidates report',
-      roles: ['tpo', 'coordinator', 'director', 'hr', 'recruiter']
+      roles: ['tpo', 'coordinator', 'director']
     },
     {
       id: 'eligibility-criteria',
       label: isStudent ? '3. My Eligibility Check' : '3. Company Eligibility',
       icon: CheckSquare,
       badge: isStudent ? 'Live Validator' : `${eligibilityMatrix.length} Cutoffs`,
-      description: isStudent ? 'Real-time CGPA, 10th/12th & backlog cutoff check' : 'Cutoff criteria thresholds, bonds and academic criteria'
+      description: isStudent ? 'Real-time CGPA, 10th/12th & backlog cutoff check' : 'Cutoff criteria thresholds, bonds and academic criteria',
+      excludedRoles: ['hr', 'recruiter']
     },
     {
       id: 'live-sessions',
-      label: isDirector ? '4. Live Sessions & Webinars' : '4. Live Sessions',
+      label: isDirector ? '4. Live Sessions & Webinars' : isRecruiter ? '1. Live Sessions' : '4. Live Sessions',
       icon: Video,
       badge: `${liveSessions.length} Webinars`,
       description: isDirector
@@ -440,7 +481,7 @@ export default function PlacementPortalPage({ onNavigate, onSelectCompany, onSel
     },
     {
       id: 'shortlisted',
-      label: isStudent ? '5. My Shortlist Status' : isDirector ? '5. Placement Round Analytics' : '5. Shortlisted Students',
+      label: isStudent ? '5. My Shortlist Status' : isDirector ? '5. Placement Round Analytics' : isRecruiter ? '2. Shortlisted Students' : '5. Shortlisted Students',
       icon: Users,
       badge: isStudent ? 'Pipeline' : isDirector ? '8 Drives Analytics' : `${candidates.length} Candidates`,
       description: isStudent
@@ -454,14 +495,15 @@ export default function PlacementPortalPage({ onNavigate, onSelectCompany, onSel
       label: '6. Internship Details',
       icon: Award,
       badge: `${internships.length} Openings`,
-      description: isStudent ? 'Apply for verified summer internships & PPO tracks' : 'Manage corporate internships, stipends and PPO conversions'
+      description: isStudent ? 'Apply for verified summer internships & PPO tracks' : 'Manage corporate internships, stipends and PPO conversions',
+      excludedRoles: ['hr', 'recruiter']
     },
     {
       id: 'feedback-loop',
-      label: '7. Feedback (TPO)',
+      label: isRecruiter ? '3. Feedback' : '7. Feedback (TPO)',
       icon: MessageSquare,
-      badge: `${feedbackLoop.length} Reviews`,
-      description: isStudent ? 'Share your interview and recruitment drive experience' : '3-way continuous quality feedback loop & ratings'
+      badge: isRecruiter ? `${recruiterFeedbackList.length} Reviews` : `${feedbackLoop.length} Reviews`,
+      description: isStudent ? 'Share your interview and recruitment drive experience' : isRecruiter ? 'Recruitment drive quality evaluation & ratings' : '3-way continuous quality feedback loop & ratings'
     },
     {
       id: 'off-campus',
@@ -473,7 +515,7 @@ export default function PlacementPortalPage({ onNavigate, onSelectCompany, onSel
     },
     {
       id: 'push-notifications',
-      label: '9. Push Notifications',
+      label: isRecruiter ? '4. Push Notifications' : '9. Push Notifications',
       icon: Bell,
       badge: `${notifications.length} Alerts`,
       description: isStudent ? 'Real-time drive announcements and emergency alerts' : 'Broadcast priority notifications across student portals'
@@ -482,8 +524,16 @@ export default function PlacementPortalPage({ onNavigate, onSelectCompany, onSel
 
   // Strictly filter tabs based on active role
   const visibleNavTabs = allNavTabs.filter(tab => {
-    if (!tab.roles) return true;
-    return tab.roles.includes(activeRole);
+    if (isRecruiter && (tab.excludedRoles?.includes('hr') || tab.excludedRoles?.includes('recruiter') || ['drives', 'reports-exporter', 'eligibility-criteria', 'internships', 'off-campus'].includes(tab.id))) {
+      return false;
+    }
+    if (tab.excludedRoles && tab.excludedRoles.includes(activeRole)) {
+      return false;
+    }
+    if (tab.roles && !tab.roles.includes(activeRole)) {
+      return false;
+    }
+    return true;
   });
 
   // Smooth scroll handler on card selection
@@ -679,27 +729,71 @@ export default function PlacementPortalPage({ onNavigate, onSelectCompany, onSel
 
   const handleSubmitFeedback = (e) => {
     e.preventDefault();
-    const categoryFeedback = Object.fromEntries(
-      ['Interview', 'HR', 'Technical', 'Company', 'Management'].map(category => [category, (feedbackForm.categoryFeedback[category] || '').trim()])
-    );
-    const comments = Object.entries(categoryFeedback).filter(([, value]) => value).map(([category, value]) => `${category}: ${value}`).join('\n\n');
-    if (!feedbackForm.companyName || !comments) return;
+    setFeedbackError('');
+
+    const compName = (feedbackForm.companyName || '').trim();
+    if (!compName) {
+      setFeedbackError('Please select a company placement drive.');
+      return;
+    }
+
+    if (isRecruiter) {
+      if (!recruiterCompany) {
+        setFeedbackError('No verified company organization is linked to your recruiter profile.');
+        return;
+      }
+      const target = recruiterCompany.toLowerCase();
+      const formComp = compName.toLowerCase();
+      if (!formComp.includes(target) && !target.includes(formComp)) {
+        setFeedbackError(`Unauthorized: You are only permitted to submit assessments for ${recruiterCompany} drives.`);
+        return;
+      }
+    }
+
+    const categoryFeedback = Object.fromEntries(['Interview', 'HR', 'Technical', 'Company', 'Management'].map(category => [category, (feedbackForm.categoryFeedback?.[category] || '').trim()]));
+    const commentsTrimmed = Object.entries(categoryFeedback).filter(([, value]) => value).map(([category, value]) => `${category}: ${value}`).join('\n\n') || (feedbackForm.comments || '').trim();
+    if (commentsTrimmed.length < 10) {
+      setFeedbackError('Detailed Remarks must be at least 10 characters long.');
+      return;
+    }
+    if (commentsTrimmed.length > (isRecruiter ? 2000 : 5200)) {
+      setFeedbackError('Detailed Remarks cannot exceed 2000 characters.');
+      return;
+    }
+
+    const ratingVal = Math.min(5, Math.max(1, parseInt(feedbackForm.rating, 10) || 5));
+
     const newEntry = {
-      companyName: feedbackForm.companyName,
+      companyName: compName,
+      driveId: feedbackForm.driveId || '',
       driveDate: new Date().toISOString().split('T')[0],
       status: 'Feedback Logged',
       categoryFeedback,
-      studentRatingAvg: isStudent ? feedbackForm.rating : 4.8,
-      studentFeedbackSummary: isStudent ? comments : 'Candidate appreciated smooth coordination.',
+      studentRatingAvg: isStudent ? ratingVal : 4.8,
+      studentFeedbackSummary: isStudent ? commentsTrimmed : 'Candidate appreciated smooth coordination.',
       tpoAssessment: 'Acknowledged by TPO cell. Logged for quarterly placement review.',
-      companyRecruiterRating: isRecruiter ? feedbackForm.rating : 4.5,
-      companyRecruiterComments: isRecruiter ? comments : 'Candidate aptitude was strong.'
+      companyRecruiterRating: isRecruiter ? ratingVal : 4.5,
+      companyRecruiterComments: isRecruiter ? commentsTrimmed : 'Candidate aptitude was strong.',
+      recruiterName: currentUser?.name || 'Recruiter',
+      recruiterEmail: currentUser?.email || 'recruiter@company.com'
     };
+
+    if (isRecruiter) {
+      FeedbackApi.submitRecruiterFeedback({
+        driveId: feedbackForm.driveId || compName,
+        companyName: compName,
+        overallRating: ratingVal,
+        hiringRemarks: commentsTrimmed,
+        recruiterName: currentUser?.name || 'Recruiter',
+        recruiterEmail: currentUser?.email || 'recruiter@company.com'
+      }).catch(() => {});
+    }
+
     const updated = addFeedbackLoopEntry(newEntry);
     setFeedbackLoop(updated);
     setIsFeedbackModalOpen(false);
-    setFeedbackForm({ companyName: '', rating: 5, difficulty: 'Moderate', comments: '', categoryFeedback: {}, category: isStudent ? 'Student Feedback' : 'Recruiter Assessment' });
-    showToast('Feedback submitted and recorded into TPO intelligence loop!');
+    setFeedbackForm({ companyName: '', driveId: '', rating: 5, difficulty: 'Moderate', comments: '', categoryFeedback: {}, category: isStudent ? 'Student Feedback' : 'Recruiter Assessment' });
+    showToast(isRecruiter ? 'Recruiter assessment submitted successfully!' : 'Feedback submitted and recorded into TPO intelligence loop!');
   };
 
   const handleRsvpSession = (sessionId) => {
@@ -726,15 +820,19 @@ export default function PlacementPortalPage({ onNavigate, onSelectCompany, onSel
   // Filter drives for specific roles
   const displayedDrives = useMemo(() => {
     if (isRecruiter) {
-      const recruiterCompany = (currentUser?.company || '').toLowerCase();
-      const filtered = drives.filter(d => (d.companyName || '').toLowerCase().includes(recruiterCompany) || (d.companyId || '').toLowerCase().includes(recruiterCompany));
-      return filtered.length > 0 ? filtered : drives.slice(0, 1);
+      if (!recruiterCompany) return [];
+      const target = recruiterCompany.toLowerCase();
+      return drives.filter(d => {
+        const driveComp = (d.companyName || '').toLowerCase().trim();
+        const driveCompId = (d.companyId || '').toLowerCase().trim();
+        return driveComp === target || driveCompId === target || driveComp.includes(target) || target.includes(driveComp);
+      });
     }
     if (isStudent) {
       return drives.filter(d => !d.eligibleBatches || d.eligibleBatches.includes(currentUser.graduationBatch) || d.eligibleBatches.includes('all'));
     }
     return drives;
-  }, [drives, isRecruiter, isStudent, currentUser]);
+  }, [drives, isRecruiter, isStudent, recruiterCompany, currentUser]);
 
   const DRIVES_PER_PAGE = 5;
   const [drivesPage, setDrivesPage] = useState(1);
@@ -1084,9 +1182,9 @@ export default function PlacementPortalPage({ onNavigate, onSelectCompany, onSel
       <div id="placement-feature-content" className="max-w-7xl mx-auto scroll-mt-24">
 
         {/* ========================================================================= */}
-        {/* FEATURE 1: UPCOMING DRIVES                                                */}
+        {/* FEATURE 1: UPCOMING DRIVES (HIDDEN FOR RECRUITER)                         */}
         {/* ========================================================================= */}
-        {activeTab === 'drives' && (
+        {!isRecruiter && activeTab === 'drives' && (
           <div className="space-y-6">
             {/* Header Bar with Attractive Dark Texture Background */}
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-gradient-to-r from-slate-950 via-slate-900 to-indigo-950 p-6 sm:p-7 rounded-3xl border border-slate-800/90 shadow-xl shadow-slate-950/25 relative overflow-hidden">
@@ -1303,9 +1401,9 @@ export default function PlacementPortalPage({ onNavigate, onSelectCompany, onSel
         )}
 
         {/* ========================================================================= */}
-        {/* FEATURE 2: REPORTS EXPORTER (HIDDEN FROM STUDENTS)                        */}
+        {/* FEATURE 2: REPORTS EXPORTER (HIDDEN FROM STUDENTS & RECRUITERS)           */}
         {/* ========================================================================= */}
-        {activeTab === 'reports-exporter' && (
+        {!isRecruiter && activeTab === 'reports-exporter' && (
           <div>
             {isStudent ? (
               <div className="bg-white rounded-3xl p-8 border border-slate-200 shadow-sm text-center max-w-2xl mx-auto my-6">
@@ -1332,9 +1430,9 @@ export default function PlacementPortalPage({ onNavigate, onSelectCompany, onSel
         )}
 
         {/* ========================================================================= */}
-        {/* FEATURE 3: COMPANY ELIGIBILITY CRITERIA                                  */}
+        {/* FEATURE 3: COMPANY ELIGIBILITY CRITERIA (HIDDEN FOR RECRUITER)            */}
         {/* ========================================================================= */}
-        {activeTab === 'eligibility-criteria' && (
+        {!isRecruiter && activeTab === 'eligibility-criteria' && (
           <div className="space-y-6">
 
             {/* Student Self-Eligibility Check Workspace */}
@@ -1743,9 +1841,9 @@ export default function PlacementPortalPage({ onNavigate, onSelectCompany, onSel
         )}
 
         {/* ========================================================================= */}
-        {/* FEATURE 6: INTERNSHIP DETAILS                                             */}
+        {/* FEATURE 6: INTERNSHIP DETAILS (HIDDEN FOR RECRUITER)                      */}
         {/* ========================================================================= */}
-        {activeTab === 'internships' && (
+        {!isRecruiter && activeTab === 'internships' && (
           <div className="space-y-6">
             <OpportunitiesHubView
               initialTab="internships"
@@ -1757,7 +1855,7 @@ export default function PlacementPortalPage({ onNavigate, onSelectCompany, onSel
         )}
 
         {/* ========================================================================= */}
-        {/* FEATURE 7: FEEDBACK (TPO â†” COMPANY â†” STUDENT)                            */}
+        {/* FEATURE 7: FEEDBACK                                                       */}
         {/* ========================================================================= */}
         {activeTab === 'feedback-loop' && (
           <div className="space-y-6">
@@ -1766,54 +1864,73 @@ export default function PlacementPortalPage({ onNavigate, onSelectCompany, onSel
                 <div>
                   <div className="flex items-center gap-2 mb-1">
                     <span className="px-3 py-0.5 rounded-full bg-indigo-100 text-indigo-800 text-xs font-bold uppercase">
-                      Quality Intelligence Loop
+                      {isRecruiter ? 'Recruiter Feedback' : 'Quality Intelligence Loop'}
                     </span>
-                    <span className="text-xs text-slate-500">Student â†” TPO Cell â†” Company Recruiter</span>
+                    <span className="text-xs text-slate-500">
+                      {isRecruiter ? `${recruiterCompany || 'Corporate Recruiter'} • Campus Recruitment Evaluation` : 'Student ↔ TPO Cell ↔ Company Recruiter'}
+                    </span>
                   </div>
-                  <h3 className="text-2xl font-black text-slate-900">3-Way Campus Recruitment Feedback System</h3>
+                  <h3 className="text-2xl font-black text-slate-900">
+                    {isRecruiter ? 'Company Placement Feedback' : '3-Way Campus Recruitment Feedback System'}
+                  </h3>
                 </div>
 
                 <button
-                  onClick={() => setIsFeedbackModalOpen(true)}
+                  onClick={() => {
+                    setFeedbackError('');
+                    setIsFeedbackModalOpen(true);
+                  }}
                   className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shrink-0"
                 >
                   <MessageSquare className="w-4 h-4" />
-                  <span>{isStudent ? 'Submit Student Feedback' : isRecruiter ? 'Submit Recruiter Review' : 'Add TPO Note'}</span>
+                  <span>{isStudent ? 'Submit Student Feedback' : isRecruiter ? 'Submit Recruiter Assessment' : 'Add TPO Note'}</span>
                 </button>
               </div>
 
               {/* Feedback cards */}
               <div className="space-y-6">
-                {feedbackLoop.map((item, idx) => (
-                  <div key={idx} className="p-6 rounded-3xl bg-slate-50 border border-slate-200 space-y-4">
-                    <div className="flex items-center justify-between pb-3 border-b border-slate-200">
-                      <div>
-                        <h4 className="font-black text-slate-900 text-base">{item.companyName} Campus Drive Review</h4>
-                        <span className="text-xs text-slate-500">Date: {item.driveDate}</span>
-                      </div>
-                      <span className="px-3 py-1 rounded-full bg-emerald-100 text-emerald-800 text-xs font-bold">
-                        {item.status}
-                      </span>
-                    </div>
-
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
-                      <div className="p-4 bg-white rounded-2xl border border-slate-100">
-                        <span className="font-bold text-indigo-600 block mb-1">1. Student Feedback (Rating: {item.studentRatingAvg}/5)</span>
-                        <p className="text-slate-600 leading-relaxed italic">"{item.studentFeedbackSummary}"</p>
-                      </div>
-
-                      <div className="p-4 bg-white rounded-2xl border border-slate-100">
-                        <span className="font-bold text-emerald-600 block mb-1">2. TPO Cell Assessment</span>
-                        <p className="text-slate-600 leading-relaxed italic">"{item.tpoAssessment}"</p>
-                      </div>
-
-                      <div className="p-4 bg-white rounded-2xl border border-slate-100">
-                        <span className="font-bold text-amber-600 block mb-1">3. Company Recruiter Rating ({item.companyRecruiterRating}/5)</span>
-                        <p className="text-slate-600 leading-relaxed italic">"{item.companyRecruiterComments}"</p>
-                      </div>
-                    </div>
+                {isRecruiter && recruiterFeedbackList.length === 0 ? (
+                  <div className="p-8 text-center bg-slate-50 rounded-3xl border border-slate-200">
+                    <MessageSquare className="w-10 h-10 text-slate-300 mx-auto mb-2" />
+                    <h4 className="font-bold text-slate-800 text-sm">No feedback records found for {recruiterCompany || 'your company'}</h4>
+                    <p className="text-xs text-slate-500 mt-1 max-w-md mx-auto">
+                      You haven&apos;t submitted any candidate assessments yet. Click &quot;Submit Recruiter Assessment&quot; above to log evaluations for {recruiterCompany || 'your'} campus drives.
+                    </p>
                   </div>
-                ))}
+                ) : (
+                  (isRecruiter ? recruiterFeedbackList : feedbackLoop).map((item, idx) => (
+                    <div key={idx} className="p-6 rounded-3xl bg-slate-50 border border-slate-200 space-y-4">
+                      <div className="flex items-center justify-between pb-3 border-b border-slate-200">
+                        <div>
+                          <h4 className="font-black text-slate-900 text-base">{item.companyName} Campus Drive Review</h4>
+                          <span className="text-xs text-slate-500">Date: {item.driveDate}</span>
+                        </div>
+                        <span className="px-3 py-1 rounded-full bg-emerald-100 text-emerald-800 text-xs font-bold">
+                          {item.status}
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+                        <div className="p-4 bg-white rounded-2xl border border-slate-100">
+                          <span className="font-bold text-indigo-600 block mb-1">1. Student Feedback (Rating: {item.studentRatingAvg}/5)</span>
+                          <p className="text-slate-600 leading-relaxed italic">&quot;{item.studentFeedbackSummary}&quot;</p>
+                        </div>
+
+                        <div className="p-4 bg-white rounded-2xl border border-slate-100">
+                          <span className="font-bold text-emerald-600 block mb-1">2. TPO Cell Assessment</span>
+                          <p className="text-slate-600 leading-relaxed italic">&quot;{item.tpoAssessment}&quot;</p>
+                        </div>
+
+                        <div className="p-4 bg-white rounded-2xl border border-slate-100">
+                          <span className="font-bold text-amber-600 block mb-1">
+                            {isRecruiter ? '3. Your Recruiter Assessment' : '3. Company Recruiter Rating'} ({item.companyRecruiterRating}/5)
+                          </span>
+                          <p className="text-slate-600 leading-relaxed italic">&quot;{item.companyRecruiterComments}&quot;</p>
+                        </div>
+                      </div>
+                    </div>
+                  ))
+                )}
               </div>
             </div>
           </div>
@@ -2313,12 +2430,13 @@ export default function PlacementPortalPage({ onNavigate, onSelectCompany, onSel
             </header>
 
             <form onSubmit={handleSubmitFeedback} className="px-5 py-4 sm:px-7">
+              {feedbackError && <p role="alert" className="mb-3 text-sm text-rose-600">{feedbackError}</p>}
               <label htmlFor="feedback-company" className="mb-2 block text-sm font-semibold text-slate-900">Company drive <span className="text-red-600">*</span></label>
               <div className="relative">
                 <Building2 aria-hidden="true" size={19} className="pointer-events-none absolute left-3.5 top-2.5 text-slate-500" />
-                <select id="feedback-company" autoFocus required value={feedbackForm.companyName} onChange={(e) => setFeedbackForm({ ...feedbackForm, companyName: e.target.value })} className="h-10 w-full appearance-none rounded-xl border border-slate-300 bg-white pl-11 pr-10 text-sm text-slate-700 outline-none transition focus:border-emerald-600 focus:ring-2 focus:ring-emerald-100">
+                <select id="feedback-company" autoFocus required value={feedbackForm.companyName} onChange={(e) => { const drive = recruiterFeedbackDrives.find(item => item.companyName === e.target.value); setFeedbackForm({ ...feedbackForm, companyName: e.target.value, driveId: drive?.driveId || drive?.id || '' }); setFeedbackError(''); }} className="h-10 w-full appearance-none rounded-xl border border-slate-300 bg-white pl-11 pr-10 text-sm text-slate-700 outline-none transition focus:border-emerald-600 focus:ring-2 focus:ring-emerald-100">
                   <option value="" disabled>Select a company drive</option>
-                  {[...new Set(drives.map(drive => drive.companyName).filter(Boolean))].map(company => <option key={company} value={company}>{company}</option>)}
+                  {[...new Set((isRecruiter ? recruiterFeedbackDrives : drives).map(drive => drive.companyName).filter(Boolean))].map(company => <option key={company} value={company}>{company}</option>)}
                 </select>
                 <ChevronDown aria-hidden="true" size={18} className="pointer-events-none absolute right-3.5 top-3 text-slate-500" />
               </div>

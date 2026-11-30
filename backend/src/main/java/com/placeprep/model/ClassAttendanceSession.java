@@ -85,5 +85,12 @@ public class ClassAttendanceSession {
 
     @Builder.Default
     private Integer totalQrScans = 0; // Live count of students marked via QR
+    // Immutable center and roster snapshot for the current live QR window.
+    private Double qrLatitude;
+    private Double qrLongitude;
+    private Double qrGpsAccuracy;
+    private String qrWindowId;
+    @Column(columnDefinition = "TEXT")
+    private String qrRosterJson;
 }
 

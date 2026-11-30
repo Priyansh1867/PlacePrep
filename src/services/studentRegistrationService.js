@@ -3,7 +3,7 @@
 // row-level validation, in-file & database duplicate detection, and synchronized persistence.
 
 import * as XLSX from 'xlsx';
-import { getAllStudents, saveStudent } from './academicRecordsService.js';
+import { getAllStudents, saveStudent, syncAcademicRecordsWithDatabase } from './academicRecordsService.js';
 import { getCurrentUser } from './storage.js';
 
 // Authorized roles for student bulk ingestion
@@ -24,7 +24,8 @@ export const VALID_BRANCHES = [
   'Electronics and Communication Engineering',
   'Electrical and Electronics Engineering',
   'Mechanical Engineering',
-  'Civil Engineering'
+  'Civil Engineering',
+  'Artificial Intelligence and Data Science'
 ];
 
 // Branch alias normalization
@@ -33,6 +34,7 @@ export function normalizeBranchName(rawBranch) {
   const trimmed = String(rawBranch).trim();
   const lower = trimmed.toLowerCase();
 
+  if (['ai&ds', 'ai ds', 'aids', 'ai and ds'].includes(lower) || lower.includes('artificial intelligence')) return 'Artificial Intelligence and Data Science';
   if (lower === 'cse' || lower.includes('computer science')) return 'Computer Science and Engineering';
   if (lower === 'it' || lower.includes('information tech')) return 'Information Technology';
   if (lower === 'ece' || lower.includes('electronics')) return 'Electronics and Communication Engineering';
@@ -181,6 +183,7 @@ export function validateStudentImportRow(rowData, existingStudents = [], seenEma
     collegeName: rowData.collegeName ? String(rowData.collegeName).trim() : 'Delhi Technological University (DTU)',
     course: rowData.course ? String(rowData.course).trim() : 'B.Tech (Bachelor of Technology)',
     admissionYear: rowData.admissionYear ? String(rowData.admissionYear).trim() : String(parseInt(graduationBatch, 10) - 4),
+    section: String(rowData.section || '').trim().toUpperCase(),
     currentSemester: rowData.currentSemester ? parseInt(rowData.currentSemester, 10) : 6,
     admissionType: rowData.admissionType ? String(rowData.admissionType).trim() : 'Regular Entry',
     mobileNumber: rowData.mobileNumber ? String(rowData.mobileNumber).trim() : '+91 98000 00000',
@@ -274,12 +277,12 @@ function triggerBrowserDownload(blob, filename) {
  * @param {Array} existingStudents
  * @returns {Promise<Object>}
  */
-export async function parseStudentSpreadsheet(file, existingStudents = []) {
+export async function parseStudentSpreadsheet(file, existingStudents = [], options = {}) {
   if (!file) {
     return { error: 'No file was provided for upload.' };
   }
 
-  const name = file.name.toLowerCase();
+  const name = String(file.name || '').toLowerCase();
   if (!name.endsWith('.xlsx') && !name.endsWith('.xls') && !name.endsWith('.csv')) {
     return { error: 'Unsupported file type. Please upload a Microsoft Excel (.xlsx, .xls) or CSV (.csv) file.' };
   }
@@ -324,38 +327,43 @@ export async function parseStudentSpreadsheet(file, existingStudents = []) {
       return { error: 'The uploaded file is empty or contains only a header row with no student records.' };
     }
 
-    const headers = rawJson[0].map(h => String(h || '').trim());
+    const normalizeHeader = value => String(value ?? '').toLowerCase().replace(/\(optional\)/g, '').replace(/[^a-z0-9]/g, '');
+    const headers = Array.from(rawJson[0], normalizeHeader);
     const dataRows = rawJson.slice(1);
 
     // Header fuzzy index matcher
     const findColIdx = (keywords) => {
       return headers.findIndex(h => {
-        const lower = h.toLowerCase();
-        return keywords.some(kw => lower.includes(kw.toLowerCase()));
+        return keywords.some(kw => h === normalizeHeader(kw));
       });
     };
 
     const colMap = {
-      fullName: findColIdx(['full name', 'student full name', 'student name', 'name']),
-      email: findColIdx(['college email', 'email address', 'email', 'college mail', 'mail']),
-      rollNumber: findColIdx(['university roll', 'roll number', 'roll no', 'roll']),
+      fullName: findColIdx(['full name', 'student full name', 'student name', 'name of student', 'name']),
+      email: findColIdx(['college email address', 'college email', 'email address', 'email', 'college mail', 'mail']),
+      rollNumber: findColIdx(['university roll number', 'university roll', 'roll number', 'roll no', 'rtu roll no', 'roll']),
       graduationBatch: findColIdx(['graduation batch', 'batch', 'grad batch', 'graduation year']),
       branch: findColIdx(['branch', 'department', 'specialization', 'stream']),
       cgpa: findColIdx(['cgpa', 'current cgpa', 'gpa', 'score']),
-      registrationNumber: findColIdx(['registration number', 'reg number', 'reg no', 'registration']),
-      mobileNumber: findColIdx(['mobile', 'phone', 'contact']),
-      class10Percentage: findColIdx(['class 10', '10th', 'ssc']),
-      class12Percentage: findColIdx(['class 12', '12th', 'hsc'])
+      registrationNumber: findColIdx(['university registration number', 'registration number', 'reg number', 'reg no', 'registration']),
+      mobileNumber: findColIdx(['mobile', 'mobile number', 'phone', 'phone number', 'contact no', 'contact']),
+      class10Percentage: findColIdx(['class 10', 'class 10 percentage', '10th', '10th percentage', 'ssc']),
+      section: findColIdx(['section', 'class section']),
+      currentSemester: findColIdx(['current semester', 'semester']),
+      class12Percentage: findColIdx(['class 12', 'class 12 percentage', '12th', '12th percentage', 'hsc'])
     };
+
+    const percentageAggregateIdx = findColIdx(['B.Tech Aggregate (Percentage = Grade *10)', 'B.Tech Aggregate Percentage', 'B.Tech Aggregate (%)']);
+    const selectedBatch = String(options.graduationBatch || '').trim();
 
     // Check required columns exist in headers
     const missingCoreCols = [];
     if (colMap.fullName === -1) missingCoreCols.push('Student Full Name');
     if (colMap.email === -1) missingCoreCols.push('College Email Address');
     if (colMap.rollNumber === -1) missingCoreCols.push('University Roll Number');
-    if (colMap.graduationBatch === -1) missingCoreCols.push('Graduation Batch');
+    if (colMap.graduationBatch === -1 && !selectedBatch) missingCoreCols.push('Graduation Batch (choose the graduation year above the upload box)');
     if (colMap.branch === -1) missingCoreCols.push('Branch');
-    if (colMap.cgpa === -1) missingCoreCols.push('Current CGPA');
+    if (colMap.cgpa === -1 && percentageAggregateIdx === -1) missingCoreCols.push('Current CGPA');
 
     if (missingCoreCols.length > 0) {
       return {
@@ -369,7 +377,7 @@ export async function parseStudentSpreadsheet(file, existingStudents = []) {
 
     dataRows.forEach((row, idx) => {
       // Skip completely blank rows
-      if (!row || row.every(cell => cell === undefined || cell === null || String(cell).trim() === '')) {
+      if (!row || [...Object.values(colMap), percentageAggregateIdx].filter(index => index >= 0).every(index => row[index] == null || String(row[index]).trim() === '')) {
         return;
       }
 
@@ -381,12 +389,14 @@ export async function parseStudentSpreadsheet(file, existingStudents = []) {
       };
 
       const rowData = {
+        section: getVal(colMap.section),
+        currentSemester: getVal(colMap.currentSemester),
         fullName: getVal(colMap.fullName),
         email: getVal(colMap.email),
         rollNumber: getVal(colMap.rollNumber),
-        graduationBatch: getVal(colMap.graduationBatch),
+        graduationBatch: colMap.graduationBatch >= 0 ? getVal(colMap.graduationBatch) : selectedBatch,
         branch: getVal(colMap.branch),
-        cgpa: getVal(colMap.cgpa),
+        cgpa: colMap.cgpa >= 0 ? getVal(colMap.cgpa) : (getVal(percentageAggregateIdx) === '' ? '' : Number(getVal(percentageAggregateIdx)) / 10),
         registrationNumber: getVal(colMap.registrationNumber),
         mobileNumber: getVal(colMap.mobileNumber),
         class10Percentage: getVal(colMap.class10Percentage),
@@ -399,6 +409,15 @@ export async function parseStudentSpreadsheet(file, existingStudents = []) {
         seenEmailsInFile,
         seenRollsInFile
       );
+
+      if (colMap.cgpa === -1 && percentageAggregateIdx >= 0) {
+        const aggregate = Number(getVal(percentageAggregateIdx));
+        if (Number.isFinite(aggregate) && aggregate > 0 && aggregate <= 10) {
+          validation.errors.push('B.Tech Aggregate is labelled percentage but appears to contain CGPA. Correct the percentage value or provide a Current CGPA column.');
+          validation.isValid = false;
+          if (!validation.isDuplicate) validation.status = 'Invalid';
+        }
+      }
 
       parsedRows.push({
         rowNumber: rowNum,
@@ -413,6 +432,7 @@ export async function parseStudentSpreadsheet(file, existingStudents = []) {
         errors: validation.errors,
         issue: validation.errors.length > 0 ? validation.errors.join('; ') : 'Ready to import',
         cleanData: validation.cleanData,
+        optionalData: Object.fromEntries(['registrationNumber', 'mobileNumber', 'class10Percentage', 'class12Percentage'].filter(key => rowData[key] !== '').map(key => [key, rowData[key]])),
         rawRow: row
       });
     });
@@ -518,7 +538,7 @@ export function commitStudentImport(eligibleRows = [], actor = getCurrentUser())
 
   eligibleRows.forEach(row => {
     try {
-      const saveRes = saveStudent(row.cleanData);
+      const saveRes = saveStudent(row.cleanData, { skipRemoteSync: true });
       if (saveRes.success) {
         importedCount++;
         syncStudentToAttendanceRosters(row.cleanData);
@@ -529,6 +549,9 @@ export function commitStudentImport(eligibleRows = [], actor = getCurrentUser())
       errors.push(`Row ${row.rowNumber} (${row.rollNumber}): ${err.message}`);
     }
   });
+
+  // One sync for the complete import, rather than one full-roster sync per student.
+  if (importedCount > 0) syncAcademicRecordsWithDatabase().catch(error => console.warn('Bulk academic sync failed:', error));
 
   return {
     success: errors.length === 0,
@@ -588,5 +611,18 @@ export function registerSingleStudent(formData, actor = getCurrentUser()) {
   return {
     success: true,
     student: saveRes.student
+  };
+}
+
+export function studentImportPayload(row) {
+  const data = row.cleanData;
+  return {
+    name: data.fullName, email: data.email, rollNumber: data.rollNumber,
+    section: data.section, currentSemester: data.currentSemester,
+    graduationBatch: data.graduationBatch, branch: data.branch, cgpa: data.cgpa,
+    ...(row.optionalData?.registrationNumber ? { registrationNumber: data.registrationNumber } : {}),
+    ...(row.optionalData?.mobileNumber ? { phone: data.mobileNumber } : {}),
+    ...(row.optionalData?.class10Percentage !== undefined ? { tenthPercentage: data.class10Percentage } : {}),
+    ...(row.optionalData?.class12Percentage !== undefined ? { twelfthPercentage: data.class12Percentage } : {})
   };
 }

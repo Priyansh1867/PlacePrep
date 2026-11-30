@@ -23,7 +23,8 @@ import {
   parseStudentSpreadsheet,
   downloadImportErrorReport,
   commitStudentImport,
-  isUserAuthorizedForImport
+  isUserAuthorizedForImport,
+  studentImportPayload
 } from '../services/studentRegistrationService';
 import { getAllStudents, syncAcademicRecordsWithDatabase } from '../services/academicRecordsService';
 import { AuthApi } from '../services/api';
@@ -36,6 +37,7 @@ export default function BulkImportModal({ isOpen, onClose, onImportSuccess }) {
   // Workflow state: 'upload' | 'preview' | 'confirm' | 'complete'
   const [step, setStep] = useState('upload');
   const [selectedFile, setSelectedFile] = useState(null);
+  const [importBatch, setImportBatch] = useState('2027');
   const [dragActive, setDragActive] = useState(false);
   const [isParsing, setIsParsing] = useState(false);
   const [parseResult, setParseResult] = useState(null);
@@ -89,7 +91,7 @@ export default function BulkImportModal({ isOpen, onClose, onImportSuccess }) {
     setParseResult(null);
 
     const existingStudents = getAllStudents();
-    const result = await parseStudentSpreadsheet(file, existingStudents);
+    const result = await parseStudentSpreadsheet(file, existingStudents, { graduationBatch: importBatch });
 
     setIsParsing(false);
     if (result.error) {
@@ -106,34 +108,14 @@ export default function BulkImportModal({ isOpen, onClose, onImportSuccess }) {
     if (eligibleRows.length === 0) return;
 
     setIsCommitting(true);
-    // 1. Commit to local storage & records
-    const result = commitStudentImport(eligibleRows, currentUser);
-
-    // 2. Commit to remote database via bulk-register endpoint
+    let result;
     try {
-      const dbPayload = eligibleRows.map(r => ({
-        name: r.fullName,
-        fullName: r.fullName,
-        email: r.email,
-        rollNumber: r.rollNumber,
-        studentId: r.rollNumber,
-        branch: r.branch,
-        college: r.collegeName || 'Delhi Technological University (DTU)',
-        graduationBatch: r.graduationBatch || '2026',
-        cgpa: r.cgpa ? parseFloat(r.cgpa) : null,
-        tenthPercentage: r.tenthPercentage ? parseFloat(r.tenthPercentage) : null,
-        twelfthPercentage: r.twelfthPercentage ? parseFloat(r.twelfthPercentage) : null
-      }));
-      await AuthApi.bulkRegisterStudents(dbPayload);
-    } catch (dbErr) {
-      console.warn('Backend bulk register failed, falling back to sync:', dbErr);
-    }
-
-    // 3. Trigger full academic records database sync
-    try {
-      await syncAcademicRecordsWithDatabase();
-    } catch (syncErr) {
-      console.warn('Sync academic records with database failed:', syncErr);
+      await AuthApi.bulkRegisterStudents(eligibleRows.map(studentImportPayload));
+      result = commitStudentImport(eligibleRows, currentUser);
+    } catch (error) {
+      setParseError(error.message || 'Registration failed. Please retry.');
+      setIsCommitting(false);
+      return;
     }
 
     setIsCommitting(false);
@@ -222,7 +204,7 @@ export default function BulkImportModal({ isOpen, onClose, onImportSuccess }) {
                         Download Official Student Template
                       </h4>
                       <p className="text-xs text-slate-500 mt-0.5">
-                        Includes required columns (Name, College Email, Roll No, Batch, Branch, CGPA) and sample records.
+                        Required: Name, College Email, Roll No, Batch, Branch and CGPA. Supported optional columns are imported when filled; all other columns are ignored.
                       </p>
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
@@ -245,7 +227,14 @@ export default function BulkImportModal({ isOpen, onClose, onImportSuccess }) {
                     </div>
                   </div>
 
-                  {/* Drop Zone */}
+                  <div className="mb-5">
+              <label htmlFor="import-graduation-batch" className="block text-sm font-semibold text-slate-700 mb-2">Graduation year (used only if the file has no batch column)</label>
+              <select id="import-graduation-batch" value={importBatch} disabled={isParsing} onChange={event => setImportBatch(event.target.value)} className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm">
+                {Array.from({ length: 16 }, (_, index) => String(2020 + index)).map(year => <option key={year} value={year}>{year}</option>)}
+              </select>
+            </div>
+
+            {/* Drop Zone */}
                   <div
                     onDragEnter={handleDrag}
                     onDragLeave={handleDrag}

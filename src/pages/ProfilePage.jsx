@@ -38,12 +38,15 @@ import {
   ArrowRight
 } from 'lucide-react';
 import { getCurrentUser, setCurrentUser, saveRegisteredUser, findRegisteredUser, getPushNotifications } from '../services/storage';
-import { UserApi } from '../services/api';
+import { request, UserApi } from '../services/api';
 import { calculateProfileCompletion, REQUIRED_PROFILE_FIELDS } from '../utils/profileCompletion';
 import PlacePrepLogo from '../components/PlacePrepLogo';
 
 export default function ProfilePage({ onNavigate, onBack, onOpenSettings, onOpenNotifications }) {
   const [user, setUser] = useState(() => getCurrentUser());
+  const [passwordForm, setPasswordForm] = useState({ current: '', next: '', confirm: '' });
+  const [passwordBusy, setPasswordBusy] = useState(false);
+  const [passwordMessage, setPasswordMessage] = useState('');
   const [activeTab, setActiveTab] = useState('basic-details');
   const [unreadNotifCount, setUnreadNotifCount] = useState(2);
 
@@ -1657,6 +1660,23 @@ export default function ProfilePage({ onNavigate, onBack, onOpenSettings, onOpen
           </div>
         </div>
       )}
+
+      <section className="mt-6 rounded-2xl border border-slate-200 bg-white p-6">
+        <h2 className="text-lg font-bold text-slate-900">Change password</h2>
+        <form className="mt-4 grid gap-4 sm:grid-cols-3" onSubmit={async event => {
+          event.preventDefault(); setPasswordMessage('');
+          if (passwordForm.next !== passwordForm.confirm) { setPasswordMessage('New passwords do not match'); return; }
+          setPasswordBusy(true);
+          try {
+            await request('/auth/change-password', { method: 'POST', body: JSON.stringify({ currentPassword: passwordForm.current, newPassword: passwordForm.next }) });
+            setPasswordForm({ current: '', next: '', confirm: '' }); setPasswordMessage('Password changed successfully');
+          } catch (error) { setPasswordMessage(error.message); } finally { setPasswordBusy(false); }
+        }}>
+          {[['current', 'Current password'], ['next', 'New password'], ['confirm', 'Confirm new password']].map(([key, label]) => <label key={key} className="text-sm font-semibold text-slate-700">{label}<input required minLength={key === 'current' ? 1 : 8} type="password" autoComplete={key === 'current' ? 'current-password' : 'new-password'} value={passwordForm[key]} onChange={event => setPasswordForm(prev => ({ ...prev, [key]: event.target.value }))} className="mt-2 block w-full rounded-xl border border-slate-300 p-3" /></label>)}
+          <button disabled={passwordBusy} type="submit" className="rounded-xl bg-indigo-600 px-4 py-3 font-semibold text-white disabled:opacity-50">{passwordBusy ? 'Saving…' : 'Change password'}</button>
+          {passwordMessage && <p role="status" className="text-sm text-slate-700 sm:col-span-2">{passwordMessage}</p>}
+        </form>
+      </section>
 
     </div>
   );

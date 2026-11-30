@@ -356,7 +356,7 @@ export function validateStudentRecord(data, existingStudents = [], isUpdate = fa
 /**
  * Save (Create or Update) Student Record
  */
-export function saveStudent(studentData) {
+export function saveStudent(studentData, { skipRemoteSync = false } = {}) {
   const students = getAllStudents();
   const isUpdate = Boolean(studentData.id);
 
@@ -410,7 +410,7 @@ export function saveStudent(studentData) {
   setStorage(STORAGE_KEYS.STUDENTS, updatedList);
 
   // Synchronize with database in background
-  syncAcademicRecordsWithDatabase().catch(err => {
+  if (!skipRemoteSync) syncAcademicRecordsWithDatabase().catch(err => {
     console.warn('Background database synchronization failed:', err);
   });
 
@@ -447,6 +447,7 @@ export async function syncAcademicRecordsWithDatabase() {
         college: s.collegeName || s.college || 'Delhi Technological University (DTU)',
         collegeName: s.collegeName || s.college || 'Delhi Technological University (DTU)',
         branch: s.branch,
+        section: s.section || null,
         admissionType: s.admissionType || 'Regular Entry',
         admissionYear: s.admissionYear || '2022',
         currentSemester: Number(s.currentSemester) || 6,

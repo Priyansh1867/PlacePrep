@@ -35,6 +35,10 @@ public class StudentAcademicRecord {
 
     private String branch;
 
+    private String section;
+
+    private Integer currentSemester;
+
     private String graduationBatch;
 
     private Double tenthPercentage;

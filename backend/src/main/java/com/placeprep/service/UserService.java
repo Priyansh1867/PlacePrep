@@ -22,11 +22,119 @@ public class UserService {
     @Autowired
     private UserRepository userRepository;
 
+    @Autowired(required = false)
+    private com.placeprep.repository.StudentAcademicRecordRepository academicRepository;
+
+    @Transactional
+    public Map<String, Object> updateStudentCohorts(List<Map<String, Object>> rows) {
+        Map<String, Map<String,Object>> cohorts = new HashMap<>();
+        for (Map<String,Object> row : rows) {
+            String roll = String.valueOf(row.getOrDefault("rollNumber", "")).trim().toLowerCase();
+            String section = String.valueOf(row.getOrDefault("section", "")).trim().toUpperCase();
+            int semester = Integer.parseInt(String.valueOf(row.get("currentSemester")));
+            if (roll.isBlank() || !section.matches("[A-Z]") || semester < 1 || semester > 8) throw new IllegalArgumentException("Invalid cohort assignment");
+            cohorts.put(roll, Map.of("section", section, "semester", semester));
+            if (row.get("email") != null) cohorts.put(String.valueOf(row.get("email")).trim().toLowerCase(), cohorts.get(roll));
+        }
+        int count = 0;
+        for (User user : userRepository.findAll()) {
+            Map<String,Object> cohort = cohorts.get(String.valueOf(user.getRollNumber()).trim().toLowerCase());
+            if (cohort != null && "student".equalsIgnoreCase(user.getRole())) {
+                user.setSection((String)cohort.get("section")); user.setCurrentSemester(String.valueOf(cohort.get("semester"))); count++;
+            }
+        }
+        if (academicRepository != null) for (var student : academicRepository.findAll()) {
+            Map<String,Object> cohort = cohorts.get(String.valueOf(student.getStudentId()).trim().toLowerCase());
+            if (cohort == null) cohort = cohorts.get(String.valueOf(student.getEmail()).trim().toLowerCase());
+            if (cohort != null) { student.setSection((String)cohort.get("section")); student.setCurrentSemester((Integer)cohort.get("semester")); }
+        }
+        return Map.of("success", true, "updatedStudents", count);
+    }
+
     public UserService() {
     }
 
     public UserService(UserRepository userRepository) {
         this.userRepository = userRepository;
+    }
+
+    static String initialStudentPassword(String name) {
+        String first = name.trim().split("\\s+")[0].toLowerCase(java.util.Locale.ROOT);
+        return first.substring(0,1).toUpperCase(java.util.Locale.ROOT) + first.substring(1) + "@jecrc";
+    }
+
+    @Transactional
+    public Map<String,Object> initializeImportedPasswords(List<String> rollNumbers) {
+        java.util.Set<String> rolls = rollNumbers.stream().map(value -> value.trim().toLowerCase()).collect(java.util.stream.Collectors.toSet());
+        int updated = 0;
+        var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        for (User user : userRepository.findAll()) {
+            if (!"student".equalsIgnoreCase(user.getRole()) || !rolls.contains(String.valueOf(user.getRollNumber()).trim().toLowerCase())) continue;
+            try {
+                Map<String,Object> profile = user.getFullProfileJson() == null ? new HashMap<>() : mapper.readValue(user.getFullProfileJson(), new com.fasterxml.jackson.core.type.TypeReference<Map<String,Object>>() {});
+                if (Boolean.TRUE.equals(profile.get("bulkInitialPasswordApplied"))) continue;
+                user.setPassword(passwordEncoder.encode(initialStudentPassword(user.getName())));
+                profile.put("bulkInitialPasswordApplied", true);
+                user.setFullProfileJson(mapper.writeValueAsString(profile)); updated++;
+            } catch (java.io.IOException ex) { throw new IllegalArgumentException("Invalid imported student profile"); }
+        }
+        return Map.of("success", true, "updatedStudents", updated);
+    }
+
+    @Transactional
+    public void changePassword(String email, String currentPassword, String newPassword) {
+        User user = userRepository.findByEmail(email).orElseThrow(() -> new IllegalArgumentException("Account not found"));
+        if (currentPassword == null || !(passwordEncoder.matches(currentPassword, user.getPassword()) || currentPassword.equals(user.getPassword())))
+            throw new IllegalArgumentException("Current password is incorrect");
+        if (newPassword == null || newPassword.length() < 8) throw new IllegalArgumentException("New password must have at least 8 characters");
+        user.setPassword(passwordEncoder.encode(newPassword));
+        user.setResetPasswordToken(null); user.setResetPasswordExpiry(null);
+    }
+
+    @Transactional
+    public Map<String, Object> bulkRegisterStudents(List<Map<String, Object>> rows) {
+        if (rows == null || rows.isEmpty()) throw new IllegalArgumentException("No student rows provided.");
+        java.util.Set<String> emails = new java.util.HashSet<>();
+        java.util.Set<String> rolls = new java.util.HashSet<>();
+        List<User> existingStudents = userRepository.findAll();
+        java.util.Set<String> existingEmails = existingStudents.stream().map(User::getEmail).filter(java.util.Objects::nonNull)
+            .map(value -> value.trim().toLowerCase()).collect(java.util.stream.Collectors.toSet());
+        java.util.Set<String> existingRolls = existingStudents.stream()
+            .map(User::getRollNumber).filter(java.util.Objects::nonNull).map(value -> value.trim().toLowerCase()).collect(java.util.stream.Collectors.toSet());
+        List<User> students = new ArrayList<>();
+        for (Map<String, Object> row : rows) {
+            String name = String.valueOf(row.getOrDefault("name", "")).trim();
+            String email = String.valueOf(row.getOrDefault("email", "")).trim().toLowerCase();
+            String roll = String.valueOf(row.getOrDefault("rollNumber", "")).trim();
+            String branch = String.valueOf(row.getOrDefault("branch", "")).trim();
+            String batch = String.valueOf(row.getOrDefault("graduationBatch", "")).trim();
+            double cgpa;
+            try { cgpa = Double.parseDouble(String.valueOf(row.get("cgpa"))); }
+            catch (Exception ex) { throw new IllegalArgumentException("Invalid CGPA for " + email); }
+            if (name.length() < 2 || !email.matches("[^\\s@]+@[^\\s@]+\\.[^\\s@]+") || roll.isBlank() || branch.isBlank()
+                || !batch.matches("202[0-9]|203[0-5]") || !Double.isFinite(cgpa) || cgpa < 0 || cgpa > 10)
+                throw new IllegalArgumentException("Invalid required fields for " + email);
+            if (!emails.add(email) || !rolls.add(roll.toLowerCase()) || existingRolls.contains(roll.toLowerCase()) || existingEmails.contains(email))
+                throw new IllegalArgumentException("Student email or roll number already exists: " + email);
+            User user = new User(); user.setName(name); user.setEmail(email); user.setRollNumber(roll);
+            user.setBranch(branch); user.setGraduationBatch(batch); user.setCgpa(cgpa);
+            user.setSection(String.valueOf(row.getOrDefault("section", "")).trim().toUpperCase());
+            user.setCurrentSemester(String.valueOf(row.getOrDefault("currentSemester", 6)));
+            user.setPassword(initialStudentPassword(name));
+            if (row.get("phone") != null) user.setPhone(String.valueOf(row.get("phone")));
+            if (row.get("tenthPercentage") != null) user.setTenthPercentage(Double.valueOf(String.valueOf(row.get("tenthPercentage"))));
+            if (row.get("twelfthPercentage") != null) user.setTwelfthPercentage(Double.valueOf(String.valueOf(row.get("twelfthPercentage"))));
+            try { user.setFullProfileJson(new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(Map.of("registrationNumber", String.valueOf(row.getOrDefault("registrationNumber", "")), "bulkInitialPasswordApplied", true))); }
+            catch (Exception ex) { throw new IllegalArgumentException("Invalid student registration data"); }
+            students.add(user);
+        }
+        // Required fields and duplicates were validated for the whole batch above.
+        for (User user : students) {
+            user.setPassword(passwordEncoder.encode(user.getPassword()));
+            user.setRole("student"); user.setStatus("ACTIVE");
+        }
+        userRepository.saveAll(students);
+        return Map.of("success", true, "importedCount", students.size());
     }
 
     public User register(User user) {

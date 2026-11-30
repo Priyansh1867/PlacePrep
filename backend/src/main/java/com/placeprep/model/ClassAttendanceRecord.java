@@ -62,4 +62,5 @@ public class ClassAttendanceRecord {
     private String remarks;
 
     private String recordedAt;
+    private String qrWindowId; // Only scans matching the session window count as verified.
 }

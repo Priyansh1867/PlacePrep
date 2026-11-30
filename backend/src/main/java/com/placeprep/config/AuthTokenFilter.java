@@ -42,7 +42,15 @@ public class AuthTokenFilter extends OncePerRequestFilter {
             }
         }
 
-        if (tokenData == null) {
+        boolean attendanceWrite = request.getRequestURI().equals("/api/auth/change-password") || request.getRequestURI().startsWith("/api/student/attendance/qr/")
+                || request.getRequestURI().matches("/api/attendance/class/sessions/[^/]+/mark");
+        if (attendanceWrite && tokenData == null) {
+            response.setStatus(401);
+            response.setContentType("application/json");
+            response.getWriter().write("{\"message\":\"Your login session expired. Sign out and sign in again, then retry.\"}");
+            return;
+        }
+        if (tokenData == null && !attendanceWrite) {
             String userRole = request.getHeader("X-User-Role");
             String userEmail = request.getHeader("X-User-Email");
             if (userRole != null && !userRole.trim().isEmpty()) {

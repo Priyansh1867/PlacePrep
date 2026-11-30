@@ -77,13 +77,7 @@ public class TokenService {
             return demoData;
         }
 
-        // Auto-recover existing session tokens (e.g. pp_...) preserved in browser localStorage across server restarts
-        if (clean.startsWith("pp_")) {
-            TokenData recovered = new TokenData(1L, "management@placeprep.com", "MANAGEMENT");
-            tokenStore.put(clean, recovered);
-            return recovered;
-        }
-
+        // Unknown tokens must sign in again; a restart cannot establish their identity.
         return null;
     }
 

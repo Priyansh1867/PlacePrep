@@ -87,6 +87,30 @@ public class AuthController {
         }
     }
 
+    @org.springframework.security.access.prepost.PreAuthorize("hasAnyRole('ADMIN', 'HOD', 'TEACHER', 'FACULTY', 'TPO')")
+    @PostMapping("/bulk-cohorts")
+    public ResponseEntity<?> updateCohorts(@RequestBody List<Map<String, Object>> rows) {
+        return ResponseEntity.ok(userService.updateStudentCohorts(rows));
+    }
+
+    @PostMapping("/bulk-register")
+    public ResponseEntity<?> bulkRegister(@RequestBody List<Map<String, Object>> rows) {
+        return ResponseEntity.status(HttpStatus.CREATED).body(userService.bulkRegisterStudents(rows));
+    }
+
+    @org.springframework.security.access.prepost.PreAuthorize("hasAnyRole('ADMIN', 'HOD', 'TEACHER', 'FACULTY', 'TPO')")
+    @PostMapping("/bulk-initial-passwords")
+    public ResponseEntity<?> initializeImportedPasswords(@RequestBody List<String> rollNumbers) {
+        return ResponseEntity.ok(userService.initializeImportedPasswords(rollNumbers));
+    }
+
+    @org.springframework.security.access.prepost.PreAuthorize("isAuthenticated()")
+    @PostMapping("/change-password")
+    public ResponseEntity<?> changePassword(@RequestBody Map<String,String> body, java.security.Principal principal) {
+        userService.changePassword(principal.getName(), body.get("currentPassword"), body.get("newPassword"));
+        return ResponseEntity.ok(Map.of("message", "Password changed successfully"));
+    }
+
     @PostMapping("/register")
     public ResponseEntity<?> register(@RequestBody User user) {
         try {

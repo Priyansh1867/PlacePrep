@@ -93,6 +93,8 @@ public class StudentAcademicRecordService {
             r.setName(name != null ? String.valueOf(name).trim() : null);
 
             r.setBranch(map.get("branch") != null ? String.valueOf(map.get("branch")).trim() : null);
+            if (map.get("section") != null) r.setSection(String.valueOf(map.get("section")).trim().toUpperCase());
+            if (map.get("currentSemester") != null) r.setCurrentSemester(Integer.valueOf(String.valueOf(map.get("currentSemester"))));
             r.setGraduationBatch(map.get("graduationBatch") != null ? String.valueOf(map.get("graduationBatch")).trim() : null);
 
             r.setTenthPercentage(toDouble(map.get("tenthPercentage")));
@@ -333,6 +335,8 @@ public class StudentAcademicRecordService {
         }
         if (record.getBranch() != null) {
             user.setBranch(record.getBranch());
+            if (record.getSection() != null) user.setSection(record.getSection());
+            if (record.getCurrentSemester() != null) user.setCurrentSemester(String.valueOf(record.getCurrentSemester()));
         }
         if (record.getGraduationBatch() != null) {
             user.setGraduationBatch(record.getGraduationBatch());
@@ -344,6 +348,8 @@ public class StudentAcademicRecordService {
         target.setStudentId(source.getStudentId());
         target.setName(source.getName());
         target.setBranch(source.getBranch());
+        if (source.getSection() != null) target.setSection(source.getSection());
+        if (source.getCurrentSemester() != null) target.setCurrentSemester(source.getCurrentSemester());
         target.setGraduationBatch(source.getGraduationBatch());
         target.setTenthPercentage(source.getTenthPercentage());
         target.setTwelfthPercentage(source.getTwelfthPercentage());

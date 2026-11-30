@@ -1,3 +1,4 @@
+import { requestLiveGps, qrRosterStatuses } from '../../services/qrAttendanceService';
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import {
   Calendar,
@@ -39,6 +40,7 @@ import {
   SHORTAGE_THRESHOLD_PERCENT,
   ACADEMIC_YEARS,
   DEPARTMENTS,
+  getAttendanceDepartments,
   CLASS_PERIODS,
   CLASS_SECTIONS,
   getSubjectsForDeptAndSemester,
@@ -115,7 +117,16 @@ export default function DailyAttendancePortalView({ onNavigate: _onNavigate }) {
   const [facultyQrDataUrl, setFacultyQrDataUrl] = useState(null);
   const [facultyQrRemainingSeconds, setFacultyQrRemainingSeconds] = useState(0);
   const [facultyQrDuration, setFacultyQrDuration] = useState(10); // minutes
-  const [facultyQrGeofenceRequired, setFacultyQrGeofenceRequired] = useState(true);
+  const facultyQrGeofenceRequired = true;
+  const [facultyQrSnapshot, setFacultyQrSnapshot] = useState(null);
+  const qrSessionManaged = facultyQrSnapshot?.qrManaged && String(facultyQrSnapshot.sessionId) === String(currentSessionId);
+  const qrMarkingLocked = qrSessionManaged && facultyQrSnapshot.isQrActive;
+  const [qrCorrections, setQrCorrections] = useState({});
+  useEffect(() => { setQrCorrections({}); }, [currentSessionId, facultyQrSnapshot?.qrWindowId]);
+  const displayAttendanceRecords = useMemo(() => qrSessionManaged ? { ...qrRosterStatuses(roster, facultyQrSnapshot), ...(!qrMarkingLocked ? qrCorrections : {}) } : attendanceRecords, [roster, qrSessionManaged, qrMarkingLocked, qrCorrections, facultyQrSnapshot, attendanceRecords]);
+  const updateEditableRecords = (update) => qrSessionManaged
+    ? setQrCorrections(prev => update({ ...qrRosterStatuses(roster, facultyQrSnapshot), ...prev }))
+    : setAttendanceRecords(update);
   const [facultyQrTotalScans, setFacultyQrTotalScans] = useState(0);
   const [facultyQrRecentScans, setFacultyQrRecentScans] = useState([]);
   const [isStartingQr, setIsStartingQr] = useState(false);
@@ -251,13 +262,12 @@ export default function DailyAttendancePortalView({ onNavigate: _onNavigate }) {
     setIsSubmittingQr(true);
     setQrError('');
     try {
+      const liveGps = await requestLiveGps();
       const payload = {
-        sessionId: markingLectureSession?.sessionId || currentSessionId || 1,
+        ...liveGps,
+        sessionId: markingLectureSession?.sessionId,
         qrToken: qrToken,
         studentEmail: currentUser?.email || '',
-        latitude: gpsResult?.studentLat,
-        longitude: gpsResult?.studentLon,
-        gpsAccuracy: gpsResult?.gpsAccuracy
       };
 
       const record = await StudentAttendanceApi.scanQrAttendance(payload);
@@ -283,16 +293,22 @@ export default function DailyAttendancePortalView({ onNavigate: _onNavigate }) {
 
   // --- Faculty Dynamic QR Session Controls ---
   const handleStartFacultyQr = async () => {
-    const targetSessionId = currentSessionId || 1;
+    const targetSessionId = currentSessionId;
     setIsStartingQr(true);
     try {
+      if (!targetSessionId) throw new Error('Load a saved lecture session before starting QR attendance.');
+      const liveGps = await requestLiveGps();
       const res = await StudentAttendanceApi.startQrAttendance({
         sessionId: targetSessionId,
+        ...liveGps,
         durationMinutes: facultyQrDuration,
         geofenceRequired: facultyQrGeofenceRequired,
         facultyEmail: currentUser?.email || ''
       });
 
+      setFacultyQrSnapshot(res);
+      setFacultyQrRecentScans(res.recentScans || []);
+      setIsDirty(false);
       setFacultyQrActive(true);
       setFacultyQrToken(res.qrToken);
       setFacultyQrRemainingSeconds(res.remainingSeconds || (facultyQrDuration * 60));
@@ -320,13 +336,14 @@ export default function DailyAttendancePortalView({ onNavigate: _onNavigate }) {
   };
 
   const handleStopFacultyQr = async () => {
-    const targetSessionId = currentSessionId || 1;
+    const targetSessionId = currentSessionId;
     setIsStoppingQr(true);
     try {
       const res = await StudentAttendanceApi.stopQrAttendance({
         sessionId: targetSessionId,
         facultyEmail: currentUser?.email || ''
       });
+      setFacultyQrSnapshot(res);
       setFacultyQrActive(false);
       setFacultyQrToken(null);
       setFacultyQrDataUrl(null);
@@ -355,11 +372,16 @@ export default function DailyAttendancePortalView({ onNavigate: _onNavigate }) {
   // Real-Time Polling for Faculty QR Session (Syncs Rotated QR Codes & Scans)
   useEffect(() => {
     let interval = null;
+    let cancelled = false;
     if (facultyQrActive && currentSessionId) {
       interval = setInterval(async () => {
         try {
           const status = await StudentAttendanceApi.getQrStatus(currentSessionId);
+          if (cancelled) return;
           if (status) {
+            setFacultyQrSnapshot(status);
+            setFacultyQrTotalScans(status.totalScans || 0);
+            setFacultyQrRecentScans(status.recentScans || []);
             if (status.isQrActive) {
               setFacultyQrRemainingSeconds(status.remainingSeconds || 0);
               setFacultyQrTotalScans(status.totalScans || 0);
@@ -388,14 +410,20 @@ export default function DailyAttendancePortalView({ onNavigate: _onNavigate }) {
       }, 2000);
     }
     return () => {
+      cancelled = true;
       if (interval) clearInterval(interval);
     };
   }, [facultyQrActive, currentSessionId, facultyQrToken]);
 
   // Sync initial QR status when faculty changes class session
   useEffect(() => {
+    let cancelled = false;
+    setFacultyQrSnapshot(null); setFacultyQrRecentScans([]); setFacultyQrTotalScans(0);
+    setFacultyQrActive(false); setFacultyQrToken(null); setFacultyQrDataUrl(null);
     if (currentSessionId && isAuthorized) {
       StudentAttendanceApi.getQrStatus(currentSessionId).then(async (status) => {
+        if (cancelled) return;
+        if (status) setFacultyQrSnapshot(status);
         if (status && status.isQrActive) {
           setFacultyQrActive(true);
           setFacultyQrToken(status.qrToken);
@@ -413,6 +441,7 @@ export default function DailyAttendancePortalView({ onNavigate: _onNavigate }) {
         }
       }).catch(() => {});
     }
+    return () => { cancelled = true; };
   }, [currentSessionId, isAuthorized]);
 
 
@@ -428,53 +457,26 @@ export default function DailyAttendancePortalView({ onNavigate: _onNavigate }) {
     try {
       const details = await StudentAttendanceApi.getSubjectDetails(subject.subjectCode || subject.code, currentUser.email);
       const lectures = details.lectures || [];
-      const openLec = lectures.find((l) => l.canMark) || lectures[0];
-      setMarkingLectureSession(openLec || { sessionId: 1, lectureNumber: 1, lectureTitle: 'Daily Lecture Session' });
+      const openLec = lectures.find((l) => l.canMark);
+      setMarkingLectureSession(openLec || null);
+      if (!openLec) setGpsError('No open lecture is available. Ask your teacher to start QR attendance.');
     } catch {
-      setMarkingLectureSession(subject.nextOpenSession || { sessionId: 1, lectureNumber: 1, lectureTitle: 'Daily Lecture Session' });
+      setMarkingLectureSession(subject.nextOpenSession || null);
+      setGpsError('Could not load the current lecture. Please retry.');
     }
   };
 
-  const handleModalVerifyGeofence = () => {
-    if (!navigator.geolocation) {
-      setGpsError('Geolocation is not supported by your browser.');
-      return;
-    }
-    setIsVerifyingGps(true);
-    setGpsError('');
-    setGpsResult(null);
-
-    navigator.geolocation.getCurrentPosition(
-      async (pos) => {
-        try {
-          const lat = pos.coords.latitude;
-          const lon = pos.coords.longitude;
-          const accuracy = pos.coords.accuracy || 10.0;
-          const res = await StudentAttendanceApi.verifyLocation(lat, lon);
-          const enriched = { ...res, studentLat: lat, studentLon: lon, gpsAccuracy: accuracy };
-          setGpsResult(enriched);
-
-          if (res.withinGeofence) {
-            setMarkingStep(2);
-            startModalQrScanner();
-          } else {
-            setGpsError(`Geofence Verification Failed: You are ${res.distanceMeters}m away from campus. Maximum permitted distance is 100 meters.`);
-          }
-        } catch (err) {
-          setGpsError(err.message || 'Geofence location check failed.');
-        } finally {
-          setIsVerifyingGps(false);
-        }
-      },
-      (geoErr) => {
-        setIsVerifyingGps(false);
-        setGpsError(geoErr.message || 'Could not acquire GPS position. Please ensure location permissions are enabled.');
-      },
-      { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
-    );
+  const handleModalVerifyGeofence = async () => {
+    setIsVerifyingGps(true); setGpsError(''); setGpsResult(null);
+    try {
+      if (!markingLectureSession?.sessionId) throw new Error('No open lecture session is selected.');
+      const gps = await requestLiveGps();
+      const result = await StudentAttendanceApi.verifyQrLocation({ sessionId: markingLectureSession.sessionId, ...gps });
+      setGpsResult({ ...result, studentLat: gps.latitude, studentLon: gps.longitude, gpsAccuracy: gps.gpsAccuracy });
+      setMarkingStep(2); startModalQrScanner();
+    } catch (error) { setGpsError(error.message || 'Live geofence verification failed.'); }
+    finally { setIsVerifyingGps(false); }
   };
-
-
 
   const handleOpenLecturesDrawer = async (sub) => {
     setViewingSubjectLectures(sub);
@@ -582,11 +584,15 @@ export default function DailyAttendancePortalView({ onNavigate: _onNavigate }) {
   }, [availableSubjects, selectedSubjectCode]);
 
   // Load Roster & Existing Session Attendance
+  const rosterLoadSequence = useRef(0);
   const loadClassData = useCallback(async () => {
+    const loadId = ++rosterLoadSequence.current;
+    setRoster([]); setCurrentSessionId(null);
     setIsLoading(true);
     try {
       // 1. Fetch Roster
-      const loadedRoster = await fetchClassRoster(selectedDept, selectedSemester);
+      const loadedRoster = await fetchClassRoster(selectedDept, selectedSemester, selectedSection);
+      if (loadId !== rosterLoadSequence.current) return;
       setRoster(loadedRoster);
 
       // 2. Find or create session
@@ -602,6 +608,7 @@ export default function DailyAttendancePortalView({ onNavigate: _onNavigate }) {
         facultyId: currentUser?.email || ''
       });
 
+      if (loadId !== rosterLoadSequence.current) return;
       setCurrentSessionId(session?.id || null);
 
       // 3. Fetch records for this session
@@ -626,6 +633,7 @@ export default function DailyAttendancePortalView({ onNavigate: _onNavigate }) {
         });
       }
 
+      if (loadId !== rosterLoadSequence.current) return;
       setAttendanceRecords(initialMap);
       setIsDirty(false);
 
@@ -634,8 +642,10 @@ export default function DailyAttendancePortalView({ onNavigate: _onNavigate }) {
         department: selectedDept,
         semester: selectedSemester,
         subjectCode: currentSubject?.code || selectedSubjectCode,
-        targetDate: sessionDate
+        targetDate: sessionDate,
+        section: selectedSection
       });
+      if (loadId !== rosterLoadSequence.current) return;
       setCumulativeReport(report);
     } catch (e) {
       console.error('Error loading attendance data:', e);
@@ -652,11 +662,12 @@ export default function DailyAttendancePortalView({ onNavigate: _onNavigate }) {
 
   // One-Click Status Toggle for a student
   const handleToggleStatus = (studentId, newStatus) => {
+    if (qrMarkingLocked) return;
     if (!isAuthorized) {
       showToast('Attendance marking is restricted to Teachers and HODs. Switch role to test.', 'error');
       return;
     }
-    setAttendanceRecords(prev => {
+    updateEditableRecords(prev => {
       const current = prev[studentId] || { status: 'UNMARKED', remarks: '' };
       // If clicking the already selected status, toggle to UNMARKED
       const updatedStatus = current.status === newStatus ? 'UNMARKED' : newStatus;
@@ -673,7 +684,7 @@ export default function DailyAttendancePortalView({ onNavigate: _onNavigate }) {
 
   // Row-level remark change
   const handleRemarkChange = (studentId, remarks) => {
-    setAttendanceRecords(prev => ({
+    updateEditableRecords(prev => ({
       ...prev,
       [studentId]: {
         ...(prev[studentId] || { status: 'UNMARKED' }),
@@ -685,8 +696,9 @@ export default function DailyAttendancePortalView({ onNavigate: _onNavigate }) {
 
   // Bulk: Mark All Present
   const handleMarkAllPresent = () => {
+    if (qrMarkingLocked) return;
     if (!isAuthorized) return;
-    setAttendanceRecords(prev => {
+    updateEditableRecords(prev => {
       const next = { ...prev };
       roster.forEach(stu => {
         next[stu.studentId] = {
@@ -702,9 +714,10 @@ export default function DailyAttendancePortalView({ onNavigate: _onNavigate }) {
 
   // Bulk: Reset All (Unmark)
   const handleResetAll = () => {
+    if (qrMarkingLocked) return;
     if (!isAuthorized) return;
     if (window.confirm('Reset all attendance statuses in this session to UNMARKED? Previously saved records will not be deleted until you click Save.')) {
-      setAttendanceRecords(prev => {
+      updateEditableRecords(prev => {
         const next = { ...prev };
         roster.forEach(stu => {
           next[stu.studentId] = {
@@ -720,6 +733,7 @@ export default function DailyAttendancePortalView({ onNavigate: _onNavigate }) {
 
   // Save Attendance Action
   const handleSaveAttendance = async () => {
+    if (qrMarkingLocked) { showToast('Wait until QR attendance closes before making corrections.', 'info'); return; }
     if (!isAuthorized) {
       showToast('Unauthorized: Only Teachers and HODs can save attendance.', 'error');
       return;
@@ -733,7 +747,7 @@ export default function DailyAttendancePortalView({ onNavigate: _onNavigate }) {
     setIsSaving(true);
     try {
       const recordsToSave = roster.map(stu => {
-        const entry = attendanceRecords[stu.studentId] || { status: 'UNMARKED', remarks: '' };
+        const entry = displayAttendanceRecords[stu.studentId] || { status: 'UNMARKED', remarks: '' };
         return {
           sessionId: currentSessionId,
           studentId: stu.studentId,
@@ -744,21 +758,28 @@ export default function DailyAttendancePortalView({ onNavigate: _onNavigate }) {
         };
       });
 
-      await saveClassAttendance(currentSessionId, recordsToSave);
+      const savedRecords = await saveClassAttendance(currentSessionId, recordsToSave);
+      if (qrSessionManaged) {
+        setFacultyQrSnapshot(prev => ({ ...prev, attendanceRecords: savedRecords }));
+        setQrCorrections({});
+      }
       setIsDirty(false);
       showToast(`Daily class attendance successfully recorded for ${roster.length} students!`, 'success');
 
-      // Refresh report
+      // Refresh report without changing the committed save result.
+      try {
       const updatedReport = await fetchAttendanceReport({
         department: selectedDept,
         semester: selectedSemester,
         subjectCode: currentSubject?.code || selectedSubjectCode,
-        targetDate: sessionDate
+        targetDate: sessionDate,
+        section: selectedSection
       });
       setCumulativeReport(updatedReport);
+      } catch (refreshError) { console.warn('Attendance saved; report refresh failed:', refreshError); }
     } catch (e) {
       console.error('Failed to save attendance:', e);
-      showToast('Failed to save attendance records. Please try again.', 'error');
+      showToast(e.message || 'Failed to save attendance records. Please try again.', 'error');
     } finally {
       setIsSaving(false);
     }
@@ -772,7 +793,7 @@ export default function DailyAttendancePortalView({ onNavigate: _onNavigate }) {
     let unmarked = 0;
 
     roster.forEach(stu => {
-      const st = attendanceRecords[stu.studentId]?.status || 'UNMARKED';
+      const st = displayAttendanceRecords[stu.studentId]?.status || 'UNMARKED';
       if (st === 'PRESENT') present++;
       else if (st === 'ABSENT') absent++;
       else if (st === 'LATE') late++;
@@ -790,7 +811,7 @@ export default function DailyAttendancePortalView({ onNavigate: _onNavigate }) {
       unmarked,
       rate
     };
-  }, [roster, attendanceRecords]);
+  }, [roster, displayAttendanceRecords]);
 
   // Filtered Roster for Speed Marking Table
   const filteredRoster = useMemo(() => {
@@ -1186,10 +1207,10 @@ export default function DailyAttendancePortalView({ onNavigate: _onNavigate }) {
                       <ShieldCheck className="w-6 h-6 text-teal-600 shrink-0 mt-0.5" />
                       <div>
                         <h4 className="font-extrabold text-slate-900 text-sm">
-                          Mandatory Campus Geofencing Rule (Fixed 100m)
+                          Live QR Location Rule (Fixed 100m)
                         </h4>
                         <p className="text-xs text-slate-600 mt-1 leading-relaxed">
-                          Attendance is authoritatively validated server-side. You must be physically inside the college campus (&le; 100 meters).
+                          Attendance is authoritatively validated server-side. You must be within 100 meters of the teacher’s location where this QR window was opened.
                         </p>
                       </div>
                     </div>
@@ -1231,7 +1252,7 @@ export default function DailyAttendancePortalView({ onNavigate: _onNavigate }) {
                     <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs flex items-center justify-between">
                       <div className="flex items-center gap-2">
                         <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                        <span><strong>Geofence Verified:</strong> {gpsResult?.distanceMeters}m from campus center (&le; 100m).</span>
+                        <span><strong>Geofence Verified:</strong> {gpsResult?.distanceMeters}m from the teacher’s QR location (&le; 100m).</span>
                       </div>
                       <span className="px-2 py-0.5 rounded-md bg-emerald-600 text-white text-[10px] font-black uppercase">
                         Within 100m
@@ -1515,7 +1536,7 @@ export default function DailyAttendancePortalView({ onNavigate: _onNavigate }) {
               onChange={(e) => handleDeptChange(e.target.value)}
               className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer"
             >
-              {DEPARTMENTS.map(dept => (
+              {getAttendanceDepartments().map(dept => (
                 <option key={dept.code} value={dept.code}>
                   {dept.code} — {dept.name}
                 </option>
@@ -1773,15 +1794,15 @@ export default function DailyAttendancePortalView({ onNavigate: _onNavigate }) {
                       <div className="bg-slate-800/80 rounded-2xl p-4 border border-slate-700/80 space-y-2">
                         <label className="block text-xs font-bold text-indigo-200 flex items-center gap-1.5">
                           <MapPin className="w-4 h-4 text-teal-400" />
-                          <span>Campus 100m Geofencing:</span>
+                          <span>Teacher live location (100m):</span>
                         </label>
                         <div className="flex items-center justify-between pt-1">
                           <span className="text-xs text-slate-300">
-                            {facultyQrGeofenceRequired ? 'Strict 100m Radius Enforced' : 'Geofence Disabled'}
+                            {facultyQrGeofenceRequired ? 'Auto GPS center · fixed 100m radius' : 'Geofence Disabled'}
                           </span>
                           <button
                             type="button"
-                            onClick={() => setFacultyQrGeofenceRequired(!facultyQrGeofenceRequired)}
+                            disabled title="100m live geofence is always required"
                             className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors cursor-pointer ${
                               facultyQrGeofenceRequired ? 'bg-teal-500' : 'bg-slate-700'
                             }`}
@@ -1921,7 +1942,7 @@ export default function DailyAttendancePortalView({ onNavigate: _onNavigate }) {
                                   PRESENT
                                 </span>
                                 <span className="text-[10px] text-slate-400 block font-mono mt-0.5">
-                                  {scan.recordedAt ? scan.recordedAt.split(' ')[1] : ''}
+                                  {scan.recordedAt ? new Date(scan.recordedAt).toLocaleTimeString() : ''}
                                 </span>
                               </div>
                             </div>
@@ -1951,6 +1972,13 @@ export default function DailyAttendancePortalView({ onNavigate: _onNavigate }) {
             </div>
           </div>
 
+          {qrSessionManaged && <section className="rounded-2xl border border-slate-200 bg-white p-5" aria-label="QR attendance result">
+            <h3 className="font-bold text-slate-900">{facultyQrSnapshot.isQrActive ? 'Waiting for QR scans' : 'QR window closed · Absent students'}</h3>
+            <p className="mt-1 text-xs text-slate-500">{facultyQrSnapshot.isQrActive ? 'Only students who scan successfully are marked Present. Others stay Unmarked until the window closes.' : 'These students did not submit a verified QR scan before closing. Attendance was saved automatically. You can now correct statuses and remarks below, then Save Attendance.'}</p>
+            <ul className="mt-4 grid gap-2 sm:grid-cols-2">{(facultyQrSnapshot.isQrActive ? facultyQrSnapshot.pendingStudents : facultyQrSnapshot.absentStudents)?.map(student => <li key={student.studentId} className="flex justify-between gap-3 rounded-xl bg-slate-50 p-3 text-sm"><span className="font-semibold text-slate-700">{student.name || student.studentId}<span className="ml-2 text-xs font-normal text-slate-400">{student.rollNumber || ''}</span></span><span className={facultyQrSnapshot.isQrActive ? 'text-slate-400' : 'font-semibold text-rose-600'}>{facultyQrSnapshot.isQrActive ? 'Pending' : 'Absent'}</span></li>)}</ul>
+            {!facultyQrSnapshot.isQrActive && facultyQrSnapshot.absentStudents?.length === 0 && <p className="mt-3 text-sm text-emerald-700">No students are awaiting a QR attendance result.</p>}
+          </section>}
+
           {/* Speed Attendance Table Card */}
           <div className="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden">
             {/* Table Actions Header */}
@@ -1979,14 +2007,14 @@ export default function DailyAttendancePortalView({ onNavigate: _onNavigate }) {
               <div className="flex items-center gap-2 flex-wrap w-full sm:w-auto justify-end">
                 <button
                   onClick={handleMarkAllPresent}
-                  disabled={!isAuthorized}
+                  disabled={!isAuthorized || qrMarkingLocked}
                   className="px-3.5 py-2 rounded-xl border border-emerald-300 bg-emerald-50 text-emerald-800 text-xs font-bold hover:bg-emerald-100 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
                 >
                   Mark All Present
                 </button>
                 <button
                   onClick={handleResetAll}
-                  disabled={!isAuthorized}
+                  disabled={!isAuthorized || qrMarkingLocked}
                   className="px-3.5 py-2 rounded-xl border border-slate-200 text-slate-600 hover:text-slate-900 text-xs font-bold hover:bg-slate-50 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed transition-colors flex items-center gap-1.5"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
@@ -1994,7 +2022,7 @@ export default function DailyAttendancePortalView({ onNavigate: _onNavigate }) {
                 </button>
                 <button
                   onClick={handleSaveAttendance}
-                  disabled={!isAuthorized || isSaving}
+                  disabled={!isAuthorized || isSaving || qrMarkingLocked}
                   className="px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black cursor-pointer shadow-md hover:shadow-indigo-500/20 disabled:opacity-50 disabled:cursor-not-allowed transition-all flex items-center gap-1.5"
                 >
                   <Save className="w-4 h-4" />
@@ -2024,7 +2052,7 @@ export default function DailyAttendancePortalView({ onNavigate: _onNavigate }) {
                     </tr>
                   ) : (
                     filteredRoster.map((student, idx) => {
-                      const entry = attendanceRecords[student.studentId] || { status: 'UNMARKED', remarks: '' };
+                      const entry = displayAttendanceRecords[student.studentId] || { status: 'UNMARKED', remarks: '' };
                       const currentStatus = entry.status || 'UNMARKED';
 
                       return (
@@ -2057,7 +2085,7 @@ export default function DailyAttendancePortalView({ onNavigate: _onNavigate }) {
                               <button
                                 type="button"
                                 onClick={() => handleToggleStatus(student.studentId, 'PRESENT')}
-                                disabled={!isAuthorized}
+                                disabled={!isAuthorized || qrMarkingLocked}
                                 title="Mark Present (Green)"
                                 className={`px-3 py-1.5 rounded-xl font-black text-xs cursor-pointer transition-all flex items-center gap-1 ${
                                   currentStatus === 'PRESENT'
@@ -2073,7 +2101,7 @@ export default function DailyAttendancePortalView({ onNavigate: _onNavigate }) {
                               <button
                                 type="button"
                                 onClick={() => handleToggleStatus(student.studentId, 'ABSENT')}
-                                disabled={!isAuthorized}
+                                disabled={!isAuthorized || qrMarkingLocked}
                                 title="Mark Absent (Red)"
                                 className={`px-3 py-1.5 rounded-xl font-black text-xs cursor-pointer transition-all flex items-center gap-1 ${
                                   currentStatus === 'ABSENT'
@@ -2089,7 +2117,7 @@ export default function DailyAttendancePortalView({ onNavigate: _onNavigate }) {
                               <button
                                 type="button"
                                 onClick={() => handleToggleStatus(student.studentId, 'LATE')}
-                                disabled={!isAuthorized}
+                                disabled={!isAuthorized || qrMarkingLocked}
                                 title="Mark Late (Yellow)"
                                 className={`px-3 py-1.5 rounded-xl font-black text-xs cursor-pointer transition-all flex items-center gap-1 ${
                                   currentStatus === 'LATE'
@@ -2114,7 +2142,7 @@ export default function DailyAttendancePortalView({ onNavigate: _onNavigate }) {
                               type="text"
                               value={entry.remarks || ''}
                               onChange={(e) => handleRemarkChange(student.studentId, e.target.value)}
-                              disabled={!isAuthorized}
+                              disabled={!isAuthorized || qrMarkingLocked}
                               placeholder="Optional remarks (e.g. 10m late, sports leave)"
                               className="w-full max-w-xs px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs text-slate-700 focus:outline-none focus:ring-1 focus:ring-indigo-500 bg-white"
                             />
@@ -2143,7 +2171,7 @@ export default function DailyAttendancePortalView({ onNavigate: _onNavigate }) {
               <div className="flex items-center gap-2">
                 <button
                   onClick={handleSaveAttendance}
-                  disabled={!isAuthorized || isSaving}
+                  disabled={!isAuthorized || isSaving || qrMarkingLocked}
                   className="px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black cursor-pointer shadow-sm disabled:opacity-50 disabled:cursor-not-allowed transition-all flex items-center gap-1.5"
                 >
                   <Save className="w-3.5 h-3.5" />

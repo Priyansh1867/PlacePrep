@@ -55,6 +55,7 @@ public class AttendanceController {
         return ResponseEntity.ok(attendanceService.getClassSessionsDto(department, semester));
     }
 
+    @org.springframework.security.access.prepost.PreAuthorize("hasAnyRole('FACULTY', 'TEACHER', 'HOD', 'ADMIN')")
     @PostMapping("/class/sessions/{sessionId}/mark")
     public ResponseEntity<?> markClassAttendance(
             @PathVariable Long sessionId,
@@ -89,10 +90,11 @@ public class AttendanceController {
             @RequestParam(required = false, defaultValue = "CSE") String department,
             @RequestParam(required = false, defaultValue = "6") String semester,
             @RequestParam(required = false, defaultValue = "CS306") String subjectCode,
-            @RequestParam(required = false) String targetDate
+            @RequestParam(required = false) String targetDate,
+            @RequestParam(required = false) String section
     ) {
         try {
-            Map<String, Object> report = attendanceService.getClassAttendanceReport(department, semester, subjectCode, targetDate);
+            Map<String, Object> report = attendanceService.getClassAttendanceReport(department, semester, subjectCode, targetDate, section);
             return ResponseEntity.ok(report);
         } catch (Exception e) {
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
@@ -103,9 +105,10 @@ public class AttendanceController {
     @GetMapping("/class/roster")
     public ResponseEntity<List<Map<String, Object>>> getClassRoster(
             @RequestParam(required = false) String department,
-            @RequestParam(required = false) String semester
+            @RequestParam(required = false) String semester,
+            @RequestParam(required = false) String section
     ) {
-        return ResponseEntity.ok(attendanceService.getClassRoster(department, semester));
+        return ResponseEntity.ok(attendanceService.getClassRoster(department, semester, section));
     }
 
     @GetMapping("/student/{studentId}/summary")

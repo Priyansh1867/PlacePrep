@@ -18,14 +18,18 @@ export const ACADEMIC_YEARS = [
 ];
 
 // College Departments
-export const DEPARTMENTS = [
-  { code: 'CSE', name: 'Computer Science and Engineering', short: 'CSE' },
-  { code: 'IT', name: 'Information Technology', short: 'IT' },
-  { code: 'ECE', name: 'Electronics and Communication Engineering', short: 'ECE' },
-  { code: 'EEE', name: 'Electrical and Electronics Engineering', short: 'EEE' },
-  { code: 'MECH', name: 'Mechanical Engineering', short: 'MECH' },
-  { code: 'CIVIL', name: 'Civil Engineering', short: 'CIVIL' }
-];
+const BRANCH_CODES = ['CSE', 'IT', 'ECE', 'EEE', 'MECH', 'CIVIL', 'AI&DS'];
+export const DEPARTMENTS = INITIAL_BRANCHES.map((name, index) => ({ code: BRANCH_CODES[index] || name, name, short: BRANCH_CODES[index] || name }));
+
+export function getAttendanceDepartments() {
+  const departments = [...DEPARTMENTS];
+  for (const student of getAllStudents()) {
+    const name = String(student.branch || student.department || '').trim();
+    if (name && !departments.some(item => item.name.toLowerCase() === name.toLowerCase() || item.code.toLowerCase() === name.toLowerCase()))
+      departments.push({ code: name, name, short: name });
+  }
+  return departments;
+}
 
 // Standard Class Periods
 export const CLASS_PERIODS = [
@@ -229,7 +233,7 @@ export function saveLocalRecords(records) {
 // Helper to look up cascading subjects for a department and semester
 export function getSubjectsForDeptAndSemester(departmentCode, semesterNumber) {
   const deptObj = DEPARTMENTS.find(d => d.code === departmentCode || d.short === departmentCode);
-  const fullName = deptObj ? deptObj.name : 'Computer Science and Engineering';
+  const fullName = deptObj ? deptObj.name : departmentCode;
 
   const semNum = parseInt(semesterNumber, 10) || 6;
   const deptSubjectsMap = BRANCH_SEMESTER_SUBJECTS[fullName];
@@ -248,7 +252,7 @@ export function getSubjectsForDeptAndSemester(departmentCode, semesterNumber) {
 }
 
 // Get student roster for selected department and semester
-export function getRosterForClass(departmentCode = 'CSE', semesterNumber = '6') {
+export function getRosterForClass(departmentCode = 'CSE', semesterNumber = '6', section = '') {
   const department = DEPARTMENTS.find(item => item.code === departmentCode || item.name === departmentCode);
   const students = getAllStudents();
   if (!students || students.length === 0) {
@@ -257,22 +261,22 @@ export function getRosterForClass(departmentCode = 'CSE', semesterNumber = '6') 
   return students.filter(student => {
     const branch = String(student.branchCode || student.department || student.branch || '').toUpperCase();
     const matchesDepartment = branch === String(departmentCode).toUpperCase() || branch === department?.name.toUpperCase();
-    return matchesDepartment && String(student.semester || student.currentSemester || '') === String(semesterNumber);
+    return matchesDepartment && (!section || String(student.section || '').toUpperCase() === String(section).toUpperCase()) && String(student.semester || student.currentSemester || '') === String(semesterNumber);
   }).map(student => ({ ...student, studentId: student.email || student.id, name: student.fullName || student.name, rollNumber: student.rollNumber, department: departmentCode, semester: String(semesterNumber) }));
 }
 
 // Hybrid API / Storage Operations:
 // 1. Fetch Roster
-export async function fetchClassRoster(department, semester) {
+export async function fetchClassRoster(department, semester, section) {
   try {
-    const backendRoster = await AttendanceApi.getClassRoster({ department, semester });
-    if (backendRoster && Array.isArray(backendRoster) && backendRoster.length > 0) {
+    const backendRoster = await AttendanceApi.getClassRoster({ department, semester, section });
+    if (backendRoster && Array.isArray(backendRoster)) {
       return backendRoster;
     }
   } catch (e) {
     // Backend offline / falling back to local
   }
-  return getRosterForClass(department, semester);
+  return getRosterForClass(department, semester, section);
 }
 
 // 2. Find or Create Class Attendance Session
@@ -301,7 +305,9 @@ export async function findOrCreateSession(sessionData) {
     s.department === sessionData.department &&
     String(s.semester) === String(sessionData.semester) &&
     s.subjectCode === sessionData.subjectCode &&
-    s.sessionDate === sessionData.sessionDate
+    s.sessionDate === sessionData.sessionDate &&
+    String(s.section || '') === String(sessionData.section || '') &&
+    String(s.periodNumber || '') === String(sessionData.periodNumber || '')
   );
 
   if (existing) {
@@ -320,13 +326,7 @@ export async function findOrCreateSession(sessionData) {
 
 // 3. Save / Mark Class Attendance Records
 export async function saveClassAttendance(sessionId, records) {
-  let backendSaved = null;
-  try {
-    backendSaved = await AttendanceApi.markClassAttendance(sessionId, records);
-  } catch (e) {
-    // If backend 403 or network error, proceed with local fallback
-    console.warn('Backend markClassAttendance skipped/fallback:', e?.message || e);
-  }
+  const backendSaved = await AttendanceApi.markClassAttendance(sessionId, records);
 
   // Always update local storage for smooth offline & caching support
   const allRecords = getLocalRecords();
@@ -355,7 +355,7 @@ export async function saveClassAttendance(sessionId, records) {
   });
 
   saveLocalRecords(allRecords);
-  return backendSaved || records;
+  return backendSaved;
 }
 
 // 4. Fetch Session Attendance Records
@@ -374,9 +374,9 @@ export async function fetchSessionRecords(sessionId) {
 }
 
 // 5. Generate Attendance Roster Report with Strict 75% Cutoff Logic
-export async function fetchAttendanceReport({ department = 'CSE', semester = '6', subjectCode = 'CS306', targetDate = '' }) {
+export async function fetchAttendanceReport({ department = 'CSE', semester = '6', subjectCode = 'CS306', targetDate = '', section = '' }) {
   try {
-    const backendReport = await AttendanceApi.getClassAttendanceReport({ department, semester, subjectCode, targetDate });
+    const backendReport = await AttendanceApi.getClassAttendanceReport({ department, semester, subjectCode, targetDate, section });
     if (backendReport && backendReport.roster) {
       return backendReport;
     }

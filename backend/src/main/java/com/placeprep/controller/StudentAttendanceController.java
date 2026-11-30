@@ -209,7 +209,7 @@ public class StudentAttendanceController {
             ));
         }
 
-        String studentEmail = principal != null ? principal.getName() : (String) body.getOrDefault("studentEmail", "priyansh.jain@example.edu");
+        String studentEmail = principal.getName();
         String sessionType = (String) body.getOrDefault("sessionType", "CLASS");
 
         Map<String, Object> response = new HashMap<>();
@@ -291,7 +291,7 @@ public class StudentAttendanceController {
             if (photo == null || photo.isBlank()) photo = (String) body.get("image");
 
             boolean faceVerified = Boolean.parseBoolean(body.getOrDefault("faceVerified", "true").toString());
-            String studentEmail = principal != null ? principal.getName() : (String) body.getOrDefault("studentEmail", "priyansh.jain@example.edu");
+            String studentEmail = principal.getName();
 
             Map<String, Object> result = attendanceService.markStudentLectureAttendance(
                     sessionId, studentEmail, lat, lon, accuracy, photo, faceVerified
@@ -322,6 +322,7 @@ public class StudentAttendanceController {
      * POST /api/student/attendance/qr/start
      * Faculty starts live attendance with dynamic QR code for a class session.
      */
+    @PreAuthorize("hasAnyRole('TEACHER', 'FACULTY', 'HOD', 'ADMIN')")
     @PostMapping("/qr/start")
     public ResponseEntity<?> startQrAttendance(@RequestBody Map<String, Object> body, Principal principal) {
         try {
@@ -330,7 +331,10 @@ public class StudentAttendanceController {
             Boolean geofenceRequired = body.get("geofenceRequired") != null ? Boolean.parseBoolean(body.get("geofenceRequired").toString()) : true;
             String facultyEmail = principal != null ? principal.getName() : (String) body.getOrDefault("facultyEmail", "teacher@placeprep.com");
 
-            Map<String, Object> res = attendanceService.startQrAttendanceSession(sessionId, facultyEmail, durationMinutes, geofenceRequired);
+            Map<String, Object> res = attendanceService.startQrAttendanceSession(sessionId, facultyEmail, durationMinutes,
+                    body.get("latitude") == null ? null : Double.valueOf(body.get("latitude").toString()),
+                    body.get("longitude") == null ? null : Double.valueOf(body.get("longitude").toString()),
+                    body.get("gpsAccuracy") == null ? null : Double.valueOf(body.get("gpsAccuracy").toString()));
             return ResponseEntity.ok(res);
         } catch (IllegalArgumentException e) {
             return ResponseEntity.badRequest().body(Map.of("success", false, "error", e.getMessage()));
@@ -343,6 +347,7 @@ public class StudentAttendanceController {
      * GET /api/student/attendance/qr/status?sessionId=X
      * Returns real-time status of QR attendance session, remaining timer, current QR token, and live student scan count.
      */
+    @PreAuthorize("hasAnyRole('TEACHER', 'FACULTY', 'HOD', 'ADMIN')")
     @GetMapping("/qr/status")
     public ResponseEntity<?> getQrAttendanceStatus(@RequestParam Long sessionId) {
         try {
@@ -359,6 +364,7 @@ public class StudentAttendanceController {
      * POST /api/student/attendance/qr/stop
      * Faculty manually turns attendance OFF for a class session.
      */
+    @PreAuthorize("hasAnyRole('TEACHER', 'FACULTY', 'HOD', 'ADMIN')")
     @PostMapping("/qr/stop")
     public ResponseEntity<?> stopQrAttendance(@RequestBody Map<String, Object> body, Principal principal) {
         try {
@@ -379,12 +385,27 @@ public class StudentAttendanceController {
      * Student submits scanned QR code + GPS coordinates (100m Geofencing).
      * On success, marks student PRESENT and immediately rotates QR token!
      */
+    @PreAuthorize("isAuthenticated()")
+    @PostMapping("/qr/verify-location")
+    public ResponseEntity<?> verifyQrLocation(@RequestBody Map<String, Object> body) {
+        try {
+            return ResponseEntity.ok(attendanceService.verifyQrLocation(
+                    Long.valueOf(body.get("sessionId").toString()),
+                    body.get("latitude") == null ? null : Double.valueOf(body.get("latitude").toString()),
+                    body.get("longitude") == null ? null : Double.valueOf(body.get("longitude").toString()),
+                    body.get("gpsAccuracy") == null ? null : Double.valueOf(body.get("gpsAccuracy").toString())));
+        } catch (IllegalArgumentException error) {
+            return ResponseEntity.badRequest().body(Map.of("success", false, "error", error.getMessage()));
+        }
+    }
+
+    @PreAuthorize("hasRole('STUDENT')")
     @PostMapping("/qr/scan")
     public ResponseEntity<?> scanQrAttendance(@RequestBody Map<String, Object> body, Principal principal) {
         try {
             Long sessionId = Long.parseLong(body.get("sessionId").toString());
             String qrToken = (String) body.get("qrToken");
-            String studentEmail = principal != null ? principal.getName() : (String) body.getOrDefault("studentEmail", "priyansh.jain@example.edu");
+            String studentEmail = principal.getName();
             Double lat = body.get("latitude") != null ? Double.parseDouble(body.get("latitude").toString()) : null;
             Double lon = body.get("longitude") != null ? Double.parseDouble(body.get("longitude").toString()) : null;
             Double accuracy = body.get("gpsAccuracy") != null ? Double.parseDouble(body.get("gpsAccuracy").toString()) : null;
@@ -406,6 +427,7 @@ public class StudentAttendanceController {
      * GET /api/student/attendance/qr/active-sessions
      * Returns list of all lecture sessions currently open with active QR attendance.
      */
+    @PreAuthorize("isAuthenticated()")
     @GetMapping("/qr/active-sessions")
     public ResponseEntity<?> getActiveQrSessions() {
         return ResponseEntity.ok(attendanceService.getActiveQrSessions());

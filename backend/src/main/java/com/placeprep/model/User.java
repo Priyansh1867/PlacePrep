@@ -41,6 +41,9 @@ public class User {
 
     private String branch;
 
+    private String section;
+
+
     private String company;
 
     public String getResolvedCompany() {

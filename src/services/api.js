@@ -163,6 +163,7 @@ export const AuthApi = {
 
   async bulkRegisterStudents(students) {
     return await request('/auth/bulk-register', {
+      timeout: 120000,
       method: 'POST',
       body: JSON.stringify(students)
     });
@@ -682,6 +683,7 @@ export const AttendanceApi = {
 
   async markClassAttendance(sessionId, records) {
     return await request(`/attendance/class/sessions/${sessionId}/mark`, {
+      timeout: 30000,
       method: 'POST',
       body: JSON.stringify(records)
     });
@@ -691,19 +693,21 @@ export const AttendanceApi = {
     return await request(`/attendance/class/sessions/${sessionId}/records`);
   },
 
-  async getClassAttendanceReport({ department, semester, subjectCode, targetDate }) {
+  async getClassAttendanceReport({ department, semester, subjectCode, targetDate, section }) {
     const params = new URLSearchParams();
     if (department) params.append('department', department);
     if (semester) params.append('semester', semester);
     if (subjectCode) params.append('subjectCode', subjectCode);
     if (targetDate) params.append('targetDate', targetDate);
+    if (section) params.append('section', section);
     return await request(`/attendance/class/report?${params.toString()}`);
   },
 
-  async getClassRoster({ department, semester }) {
+  async getClassRoster({ department, semester, section }) {
     const params = new URLSearchParams();
     if (department) params.append('department', department);
     if (semester) params.append('semester', semester);
+    if (section) params.append('section', section);
     return await request(`/attendance/class/roster?${params.toString()}`);
   },
 
@@ -980,49 +984,27 @@ export const StudentAttendanceApi = {
     } catch (err) { throw new Error("The backend could not verify or save this request. Please reconnect and try again."); }
   },
 
-  // Dynamic QR Attendance APIs with resilient Local Fallback for preview/offline modes
-  async startQrAttendance({ sessionId, durationMinutes = 10, geofenceRequired = true, facultyEmail }) {
-    const sid = sessionId || 1;
-    try {
-      return await request('/student/attendance/qr/start', {
-        method: 'POST',
-        body: JSON.stringify({ sessionId: sid, durationMinutes, geofenceRequired, facultyEmail })
-      });
-    } catch { throw new Error("The backend could not verify or save this request. Please reconnect and try again."); }
+  // Live QR attendance never substitutes a fabricated session or successful scan.
+  async startQrAttendance({ sessionId, durationMinutes = 10, facultyEmail, latitude, longitude, gpsAccuracy }) {
+    if (!Number.isSafeInteger(Number(sessionId)) || Number(sessionId) <= 0) throw new Error('Select a saved lecture session first.');
+    return request('/student/attendance/qr/start', { method: 'POST', body: JSON.stringify({ sessionId, durationMinutes, facultyEmail, latitude, longitude, gpsAccuracy }) });
   },
-
   async getQrStatus(sessionId) {
-    const sid = sessionId || 1;
-    try {
-      return await request(`/student/attendance/qr/status?sessionId=${sid}`);
-    } catch { throw new Error("The backend could not verify or save this request. Please reconnect and try again."); }
+    return request(`/student/attendance/qr/status?sessionId=${encodeURIComponent(sessionId)}`);
   },
-
   async stopQrAttendance({ sessionId, facultyEmail }) {
-    const sid = sessionId || 1;
-    try {
-      return await request('/student/attendance/qr/stop', {
-        method: 'POST',
-        body: JSON.stringify({ sessionId: sid, facultyEmail })
-      });
-    } catch { throw new Error("The backend could not verify or save this request. Please reconnect and try again."); }
+    return request('/student/attendance/qr/stop', { method: 'POST', body: JSON.stringify({ sessionId, facultyEmail }) });
   },
-
-  async scanQrAttendance({ sessionId, qrToken, studentEmail, latitude, longitude, gpsAccuracy }) {
-    const sid = sessionId || 1;
-    try {
-      return await request('/student/attendance/qr/scan', {
-        method: 'POST',
-        body: JSON.stringify({ sessionId: sid, qrToken, studentEmail, latitude, longitude, gpsAccuracy })
-      });
-    } catch (err) { throw new Error("The backend could not verify or save this request. Please reconnect and try again."); }
+  async verifyQrLocation({ sessionId, latitude, longitude, gpsAccuracy }) {
+    return request('/student/attendance/qr/verify-location', { method: 'POST', body: JSON.stringify({ sessionId, latitude, longitude, gpsAccuracy }) });
   },
-
+  async scanQrAttendance({ sessionId, qrToken, latitude, longitude, gpsAccuracy }) {
+    return request('/student/attendance/qr/scan', { method: 'POST', body: JSON.stringify({ sessionId, qrToken, latitude, longitude, gpsAccuracy }) });
+  },
   async getActiveQrSessions() {
-    try {
-      return await request('/student/attendance/qr/active-sessions');
-    } catch { throw new Error("The backend could not verify or save this request. Please reconnect and try again."); }
+    return request('/student/attendance/qr/active-sessions');
   }
+
 };
 
 // 18. Master Timetable Management API

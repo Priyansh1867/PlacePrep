@@ -142,11 +142,11 @@ public class AttendanceService {
         if (session.getDepartment() != null && session.getSemester() != null
                 && session.getSubjectCode() != null && session.getSessionDate() != null) {
             Optional<ClassAttendanceSession> existing = classSessionRepo
-                    .findFirstByDepartmentAndSemesterAndSubjectCodeAndSessionDate(
+                    .findFirstByDepartmentAndSemesterAndSubjectCodeAndSessionDateAndSectionAndPeriodNumber(
                             session.getDepartment(),
                             session.getSemester(),
                             session.getSubjectCode(),
-                            session.getSessionDate()
+                            session.getSessionDate(), session.getSection(), session.getPeriodNumber()
                     );
             if (existing.isPresent()) {
                 ClassAttendanceSession cur = existing.get();
@@ -172,7 +172,20 @@ public class AttendanceService {
     }
 
     public List<ClassAttendanceRecord> getSessionRecords(Long sessionId) {
-        return classRecordRepo.findBySessionId(sessionId);
+        ClassAttendanceSession session = classSessionRepo.findById(sessionId).orElse(null);
+        return session == null ? List.of() : currentSessionRecords(session);
+    }
+
+    private boolean recordBelongsToQrWindow(ClassAttendanceSession session, ClassAttendanceRecord record) {
+        if (session.getQrWindowId() == null) return true;
+        return session.getQrWindowId().equals(record.getQrWindowId())
+                && (verifiedQrRecord(session, record) || ("ABSENT".equals(record.getStatus()) && "QR_WINDOW_CLOSED".equals(record.getMarkedBy()))
+                    || (!Boolean.TRUE.equals(session.getIsQrActive()) && "FACULTY_CORRECTION".equals(record.getMarkedBy())));
+    }
+
+    private List<ClassAttendanceRecord> currentSessionRecords(ClassAttendanceSession session) {
+        return classRecordRepo.findBySessionId(session.getId()).stream()
+                .filter(record -> recordBelongsToQrWindow(session, record)).toList();
     }
 
     public List<ClassAttendanceSession> getClassSessions(String department, String semester) {
@@ -184,8 +197,21 @@ public class AttendanceService {
 
     @Transactional
     public List<ClassAttendanceRecord> markClassAttendance(Long sessionId, List<ClassAttendanceRecord> records) {
-        ClassAttendanceSession session = classSessionRepo.findById(sessionId)
-                .orElseThrow(() -> new IllegalArgumentException("Session not found: " + sessionId));
+        ClassAttendanceSession session = lockedQrSession(sessionId);
+
+        if (Boolean.TRUE.equals(session.getIsQrActive())) {
+            if (java.time.Instant.now().isBefore(qrDeadline(session)))
+                throw new IllegalArgumentException("Wait until QR attendance closes before making manual corrections.");
+            closeQrWindow(session);
+        }
+        if (session.getQrWindowId() != null) {
+            java.util.Set<String> allowed = qrRoster(session).stream().map(this::qrStudentId).collect(java.util.stream.Collectors.toSet());
+            for (ClassAttendanceRecord rec : records) {
+                if (rec.getStudentId() == null || !allowed.contains(rec.getStudentId().toLowerCase())
+                    || !List.of("PRESENT", "ABSENT", "LATE", "UNMARKED").contains(String.valueOf(rec.getStatus())))
+                    throw new IllegalArgumentException("Invalid student or attendance status.");
+            }
+        }
 
         List<ClassAttendanceRecord> saved = new ArrayList<>();
         String now = LocalDateTime.now().format(TS);
@@ -196,11 +222,18 @@ public class AttendanceService {
             Optional<ClassAttendanceRecord> existing = classRecordRepo.findBySessionIdAndStudentId(sessionId, rec.getStudentId());
             if (existing.isPresent()) {
                 ClassAttendanceRecord cur = existing.get();
+                boolean corrected = !java.util.Objects.equals(cur.getStatus(), rec.getStatus()) || !java.util.Objects.equals(cur.getRemarks(), rec.getRemarks());
                 cur.setStatus(rec.getStatus());
                 cur.setRemarks(rec.getRemarks());
                 cur.setRecordedAt(now);
+                if (session.getQrWindowId() != null && corrected ) {
+                    cur.setMarkedBy("FACULTY_CORRECTION"); cur.setQrWindowId(session.getQrWindowId());
+                }
                 saved.add(classRecordRepo.save(cur));
             } else {
+                if (session.getQrWindowId() != null) {
+                    rec.setMarkedBy("FACULTY_CORRECTION"); rec.setQrWindowId(session.getQrWindowId());
+                }
                 saved.add(classRecordRepo.save(rec));
             }
         }
@@ -208,6 +241,10 @@ public class AttendanceService {
     }
 
     public Map<String, Object> getClassAttendanceReport(String department, String semester, String subjectCode, String targetDate) {
+        return getClassAttendanceReport(department, semester, subjectCode, targetDate, null);
+    }
+
+    public Map<String, Object> getClassAttendanceReport(String department, String semester, String subjectCode, String targetDate, String section) {
         List<ClassAttendanceSession> sessions = classSessionRepo
                 .findByDepartmentAndSemesterAndSubjectCodeOrderBySessionDateDesc(department, semester, subjectCode);
 
@@ -218,8 +255,9 @@ public class AttendanceService {
                     .collect(java.util.stream.Collectors.toList());
         }
 
+        if (section != null && !section.isBlank()) sessions = sessions.stream().filter(item -> section.equalsIgnoreCase(item.getSection())).toList();
         int classesHeld = sessions.size();
-        List<Map<String, Object>> roster = getClassRoster(department, semester);
+        List<Map<String, Object>> roster = getClassRoster(department, semester, section);
 
         Long targetSessionId = null;
         if (targetDate != null && !targetDate.trim().isEmpty()) {
@@ -235,7 +273,7 @@ public class AttendanceService {
 
         Map<String, String> targetStatuses = new HashMap<>();
         if (targetSessionId != null) {
-            List<ClassAttendanceRecord> targetRecs = classRecordRepo.findBySessionId(targetSessionId);
+            List<ClassAttendanceRecord> targetRecs = getSessionRecords(targetSessionId);
             for (ClassAttendanceRecord tr : targetRecs) {
                 targetStatuses.put(tr.getStudentId(), tr.getStatus());
             }
@@ -243,7 +281,7 @@ public class AttendanceService {
 
         Map<String, Integer> attendedMap = new HashMap<>();
         for (ClassAttendanceSession s : sessions) {
-            List<ClassAttendanceRecord> recs = classRecordRepo.findBySessionId(s.getId());
+            List<ClassAttendanceRecord> recs = currentSessionRecords(s);
             for (ClassAttendanceRecord r : recs) {
                 boolean attended = "PRESENT".equalsIgnoreCase(r.getStatus()) || "LATE".equalsIgnoreCase(r.getStatus());
                 if (attended) {
@@ -302,7 +340,30 @@ public class AttendanceService {
         return result;
     }
 
+    private boolean cohortMatches(Object currentSemester, String studentSection, String semester, String section) {
+        return (semester == null || semester.isBlank() || (currentSemester != null && semester.equals(String.valueOf(currentSemester))))
+            && (section == null || section.isBlank() || (studentSection != null && section.equalsIgnoreCase(studentSection.trim())));
+    }
+
+    private String attendanceBranchKey(String value) {
+        String key = value == null ? "" : value.toLowerCase().replaceAll("[^a-z0-9]", "");
+        return switch (key) {
+            case "cse", "computerscienceandengineering" -> "cse";
+            case "it", "informationtechnology" -> "it";
+            case "ece", "electronicsandcommunicationengineering" -> "ece";
+            case "eee", "electricalandelectronicsengineering" -> "eee";
+            case "mech", "mechanicalengineering" -> "mech";
+            case "civil", "civilengineering" -> "civil";
+            case "aids", "aiandds", "artificialintelligenceanddatascience" -> "aids";
+            default -> key;
+        };
+    }
+
     public List<Map<String, Object>> getClassRoster(String department, String semester) {
+        return getClassRoster(department, semester, null);
+    }
+
+    public List<Map<String, Object>> getClassRoster(String department, String semester, String section) {
         List<Map<String, Object>> list = new ArrayList<>();
 
         if (studentAcademicRecordRepo != null) {
@@ -310,15 +371,16 @@ public class AttendanceService {
                 List<StudentAcademicRecord> all = studentAcademicRecordRepo.findAll();
                 for (StudentAcademicRecord s : all) {
                     boolean matchBranch = department == null || department.trim().isEmpty() ||
-                            (s.getBranch() != null && (s.getBranch().toLowerCase().contains(department.toLowerCase()) || department.toLowerCase().contains(s.getBranch().toLowerCase())));
-                    if (matchBranch) {
+                            (s.getBranch() != null && attendanceBranchKey(s.getBranch()).equals(attendanceBranchKey(department)));
+                    if (matchBranch && cohortMatches(s.getCurrentSemester(), s.getSection(), semester, section)) {
                         Map<String, Object> map = new LinkedHashMap<>();
                         map.put("studentId", s.getEmail() != null ? s.getEmail() : s.getStudentId());
                         map.put("rollNumber", s.getStudentId());
                         map.put("name", s.getName());
                         map.put("email", s.getEmail());
                         map.put("department", s.getBranch());
-                        map.put("semester", semester != null ? semester : "6");
+                        map.put("semester", String.valueOf(s.getCurrentSemester()));
+                        map.put("section", s.getSection());
                         list.add(map);
                     }
                 }
@@ -326,21 +388,23 @@ public class AttendanceService {
             }
         }
 
-        if (list.isEmpty() && userRepo != null) {
+        if (userRepo != null) {
             try {
                 List<User> users = userRepo.findAll();
                 for (User u : users) {
                     if ("student".equalsIgnoreCase(u.getRole())) {
                         boolean matchBranch = department == null || department.trim().isEmpty() ||
-                                (u.getBranch() != null && (u.getBranch().toLowerCase().contains(department.toLowerCase()) || department.toLowerCase().contains(u.getBranch().toLowerCase())));
-                        if (matchBranch) {
+                                (u.getBranch() != null && attendanceBranchKey(u.getBranch()).equals(attendanceBranchKey(department)));
+                        if (matchBranch && cohortMatches(u.getCurrentSemester(), u.getSection(), semester, section)) {
+                            if (list.stream().anyMatch(row -> java.util.Objects.equals(row.get("email"), u.getEmail()))) continue;
                             Map<String, Object> map = new LinkedHashMap<>();
                             map.put("studentId", u.getEmail());
                             map.put("rollNumber", u.getRollNumber());
                             map.put("name", u.getName());
                             map.put("email", u.getEmail());
                             map.put("department", u.getBranch());
-                            map.put("semester", semester != null ? semester : "6");
+                            map.put("semester", String.valueOf(u.getCurrentSemester()));
+                            map.put("section", u.getSection());
                             list.add(map);
                         }
                     }
@@ -572,7 +636,8 @@ public class AttendanceService {
             boolean isCancelled = "CANCELLED".equalsIgnoreCase(s.getStatus());
             boolean isOpen = "OPEN".equalsIgnoreCase(s.getStatus());
             boolean isCompleted = "COMPLETED".equalsIgnoreCase(s.getStatus()) || (s.getStatus() == null);
-            boolean isMarked = recordsBySession.containsKey(s.getId());
+            boolean isMarked = recordsBySession.containsKey(s.getId())
+                    && (s.getQrWindowId() == null || s.getQrWindowId().equals(recordsBySession.get(s.getId()).getQrWindowId()));
 
             String studentStatus;
             String markedTime = null;
@@ -664,6 +729,7 @@ public class AttendanceService {
         // 1. Session validation
         ClassAttendanceSession session = classSessionRepo.findById(sessionId)
                 .orElseThrow(() -> new IllegalArgumentException("Attendance session not found for ID: " + sessionId));
+        if (session.getQrWindowId() != null) throw new IllegalArgumentException("Scan the current QR code to mark this attendance session.");
 
         if ("CANCELLED".equalsIgnoreCase(session.getStatus())) {
             throw new IllegalArgumentException("Attendance session has been cancelled by faculty.");
@@ -806,7 +872,9 @@ public class AttendanceService {
         }
         Map<Long, ClassAttendanceRecord> recordsBySession = new LinkedHashMap<>();
         for (ClassAttendanceRecord record : classRecordRepo.findByStudentId(identity)) {
-            recordsBySession.putIfAbsent(record.getSessionId(), record);
+            ClassAttendanceSession recordSession = classSessionRepo.findById(record.getSessionId()).orElse(null);
+            if (recordSession == null || recordBelongsToQrWindow(recordSession, record))
+                recordsBySession.putIfAbsent(record.getSessionId(), record);
         }
         if (userRepo != null) {
             Optional<User> user = userRepo.findByEmail(identity);
@@ -821,7 +889,9 @@ public class AttendanceService {
                 String otherIdentity = identity.equalsIgnoreCase(user.get().getEmail())
                         ? String.valueOf(user.get().getId()) : user.get().getEmail();
                 for (ClassAttendanceRecord record : classRecordRepo.findByStudentId(otherIdentity)) {
-                    recordsBySession.putIfAbsent(record.getSessionId(), record);
+                    ClassAttendanceSession recordSession = classSessionRepo.findById(record.getSessionId()).orElse(null);
+            if (recordSession == null || recordBelongsToQrWindow(recordSession, record))
+                recordsBySession.putIfAbsent(record.getSessionId(), record);
                 }
             }
         }
@@ -1300,306 +1370,210 @@ public class AttendanceService {
     // DYNAMIC QR & LIVE REAL-TIME ATTENDANCE
     // ==========================================
 
-    @Transactional
-    public Map<String, Object> startQrAttendanceSession(Long sessionId, String facultyEmail, Integer durationMinutes, Boolean geofenceRequired) {
-        ClassAttendanceSession session = classSessionRepo.findById(sessionId)
-                .orElseThrow(() -> new IllegalArgumentException("Lecture session not found with ID: " + sessionId));
+    private static final com.fasterxml.jackson.databind.ObjectMapper QR_JSON = new com.fasterxml.jackson.databind.ObjectMapper();
 
-        int duration = (durationMinutes != null && durationMinutes > 0) ? durationMinutes : 10;
-        LocalDateTime now = LocalDateTime.now();
-        LocalDateTime expiresAt = now.plusMinutes(duration);
-
-        String initialQrToken = "PP-ATT-" + sessionId + "-" + UUID.randomUUID().toString();
-
-        session.setIsQrActive(true);
-        session.setQrToken(initialQrToken);
-        session.setQrDurationMinutes(duration);
-        session.setQrExpiresAt(expiresAt.format(DateTimeFormatter.ISO_LOCAL_DATE_TIME));
-        session.setSessionOpenedAt(now.format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")));
-        session.setSessionOpenedBy(facultyEmail != null ? facultyEmail : "faculty");
-        session.setGeofenceRequired(geofenceRequired != null ? geofenceRequired : true);
-        session.setStatus("OPEN");
-        if (session.getTotalQrScans() == null) {
-            session.setTotalQrScans(0);
-        }
-
-        classSessionRepo.save(session);
-
-        Map<String, Object> res = new LinkedHashMap<>();
-        res.put("success", true);
-        res.put("sessionId", session.getId());
-        res.put("subjectCode", session.getSubjectCode());
-        res.put("subjectName", session.getSubjectName());
-        res.put("lectureNumber", session.getLectureNumber());
-        res.put("lectureTitle", session.getLectureTitle());
-        res.put("facultyName", session.getFacultyName());
-        res.put("isQrActive", true);
-        res.put("qrToken", initialQrToken);
-        res.put("qrExpiresAt", session.getQrExpiresAt());
-        res.put("remainingSeconds", duration * 60L);
-        res.put("durationMinutes", duration);
-        res.put("geofenceRequired", session.getGeofenceRequired());
-        res.put("totalScans", session.getTotalQrScans());
-        res.put("message", "Live QR Attendance started! Dynamic QR code is active and will rotate on every student scan.");
-        return res;
+    private ClassAttendanceSession lockedQrSession(Long id) {
+        if (id == null || id <= 0) throw new IllegalArgumentException("Select a saved lecture session first.");
+        return classSessionRepo.findByIdForUpdate(id).orElseThrow(() -> new IllegalArgumentException("Lecture session not found: " + id));
     }
 
+    static double qrDistanceMeters(double lat, double lon, double centerLat, double centerLon) {
+        double a = Math.pow(Math.sin(Math.toRadians(lat - centerLat) / 2), 2)
+                + Math.cos(Math.toRadians(centerLat)) * Math.cos(Math.toRadians(lat))
+                * Math.pow(Math.sin(Math.toRadians(lon - centerLon) / 2), 2);
+        return 6371000.0 * 2 * Math.atan2(Math.sqrt(Math.min(1, a)), Math.sqrt(Math.max(0, 1 - a)));
+    }
+
+    static void validateQrGps(Double lat, Double lon, Double accuracy) {
+        if (lat == null || lon == null || !Double.isFinite(lat) || !Double.isFinite(lon)
+                || Math.abs(lat) > 90 || Math.abs(lon) > 180)
+            throw new IllegalArgumentException("A fresh valid GPS location is required.");
+        if (accuracy == null || !Double.isFinite(accuracy) || accuracy < 0 || accuracy > 100)
+            throw new IllegalArgumentException("GPS accuracy must be within 100m. Enable precise location and retry.");
+    }
+
+    private java.time.Instant qrDeadline(ClassAttendanceSession session) {
+        try { return java.time.Instant.parse(session.getQrExpiresAt()); }
+        catch (Exception ignored) { return java.time.Instant.EPOCH; }
+    }
+
+    private List<Map<String, Object>> qrRoster(ClassAttendanceSession session) {
+        if (session.getQrRosterJson() == null) return List.of();
+        try { return QR_JSON.readValue(session.getQrRosterJson(), new com.fasterxml.jackson.core.type.TypeReference<List<Map<String, Object>>>() {}); }
+        catch (Exception error) { throw new IllegalStateException("The QR class roster could not be read."); }
+    }
+
+    private String qrStudentId(Map<String, Object> student) {
+        Object email = student.get("email");
+        return String.valueOf(email != null && !email.toString().isBlank() ? email : student.get("studentId")).trim().toLowerCase();
+    }
+
+    private boolean verifiedQrRecord(ClassAttendanceSession session, ClassAttendanceRecord record) {
+        return session.getQrWindowId() != null && session.getQrWindowId().equals(record.getQrWindowId())
+                && "STUDENT_QR_SCAN".equals(record.getMarkedBy()) && "PRESENT".equals(record.getStatus());
+    }
+
+    private void closeQrWindow(ClassAttendanceSession session) {
+        if (!Boolean.TRUE.equals(session.getIsQrActive())) return;
+        Map<String, ClassAttendanceRecord> existing = new HashMap<>();
+        for (ClassAttendanceRecord record : classRecordRepo.findBySessionId(session.getId()))
+            existing.put(record.getStudentId().toLowerCase(), record);
+        for (Map<String, Object> student : qrRoster(session)) {
+            String identity = qrStudentId(student);
+            ClassAttendanceRecord record = existing.get(identity);
+            if (record != null && verifiedQrRecord(session, record)) continue;
+            if (record == null) record = new ClassAttendanceRecord();
+            record.setSessionId(session.getId()); record.setStudentId(identity);
+            record.setStudentName((String) student.get("name")); record.setStudentRollNumber((String) student.get("rollNumber"));
+            record.setSubjectCode(session.getSubjectCode()); record.setStatus("ABSENT");
+            record.setQrWindowId(session.getQrWindowId()); record.setMarkedBy("QR_WINDOW_CLOSED");
+            record.setVerificationMethod("NO_QR_SCAN"); record.setRecordedAt(java.time.Instant.now().toString());
+            record.setLatitude(null); record.setLongitude(null); record.setGpsAccuracy(null); record.setDistanceMeters(null);
+            record.setRemarks("No verified QR scan before the attendance window closed.");
+            classRecordRepo.save(record);
+        }
+        session.setIsQrActive(false); session.setQrToken(null); session.setStatus("COMPLETED");
+        session.setClosingTime(java.time.Instant.now().toString()); classSessionRepo.save(session);
+    }
+
+    @Transactional
+    public Map<String, Object> startQrAttendanceSession(Long sessionId, String facultyEmail, Integer durationMinutes,
+                                                       Double latitude, Double longitude, Double accuracy) {
+        validateQrGps(latitude, longitude, accuracy);
+        ClassAttendanceSession session = lockedQrSession(sessionId);
+        if (Boolean.TRUE.equals(session.getIsQrActive()) && java.time.Instant.now().isBefore(qrDeadline(session)))
+            return qrStatusPayload(session); // Repeated start is idempotent; it cannot erase successful scans.
+        if (Boolean.TRUE.equals(session.getIsQrActive())) closeQrWindow(session);
+        int duration = durationMinutes == null ? 10 : durationMinutes;
+        if (duration < 1 || duration > 60) throw new IllegalArgumentException("Choose a duration between 1 and 60 minutes.");
+        Map<String, Map<String, Object>> uniqueRoster = new LinkedHashMap<>();
+        for (Map<String, Object> student : getClassRoster(session.getDepartment(), session.getSemester()).stream().filter(row -> session.getSection() == null || session.getSection().equalsIgnoreCase(String.valueOf(row.get("section")))).toList()) {
+            String identity = qrStudentId(student);
+            if (!identity.isBlank() && !"null".equals(identity)) uniqueRoster.put(identity, student);
+        }
+        if (uniqueRoster.isEmpty()) throw new IllegalArgumentException("No enrolled class roster is available. Load the class students first.");
+        try { session.setQrRosterJson(QR_JSON.writeValueAsString(new ArrayList<>(uniqueRoster.values()))); }
+        catch (Exception error) { throw new IllegalStateException("Unable to save the class roster."); }
+        session.setQrWindowId(UUID.randomUUID().toString());
+        session.setQrLatitude(latitude); session.setQrLongitude(longitude); session.setQrGpsAccuracy(accuracy);
+        session.setGeofenceRequired(true); session.setTotalQrScans(0); session.setQrDurationMinutes(duration);
+        session.setQrToken("PP-ATT-" + sessionId + "-" + UUID.randomUUID());
+        session.setQrExpiresAt(java.time.Instant.now().plusSeconds(duration * 60L).toString());
+        session.setSessionOpenedAt(java.time.Instant.now().toString()); session.setSessionOpenedBy(facultyEmail);
+        session.setIsQrActive(true); session.setStatus("OPEN"); classSessionRepo.save(session);
+        return qrStatusPayload(session);
+    }
+
+    private Map<String, Object> qrStatusPayload(ClassAttendanceSession session) {
+        boolean active = Boolean.TRUE.equals(session.getIsQrActive());
+        List<Map<String, Object>> verified = new ArrayList<>();
+        java.util.Set<String> scanned = new java.util.HashSet<>();
+        for (ClassAttendanceRecord record : classRecordRepo.findBySessionId(session.getId())) {
+            if (!verifiedQrRecord(session, record)) continue;
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("studentId", record.getStudentId()); row.put("studentName", record.getStudentName());
+            row.put("studentRollNumber", record.getStudentRollNumber()); row.put("status", "PRESENT");
+            row.put("recordedAt", record.getRecordedAt()); row.put("distanceMeters", record.getDistanceMeters());
+            verified.add(row); scanned.add(record.getStudentId().toLowerCase());
+        }
+        verified.sort((a,b) -> String.valueOf(b.get("recordedAt")).compareTo(String.valueOf(a.get("recordedAt"))));
+        List<Map<String, Object>> missing = new ArrayList<>();
+        for (Map<String, Object> student : qrRoster(session)) {
+            if (scanned.contains(qrStudentId(student))) continue;
+            Map<String, Object> row = new LinkedHashMap<>(student);
+            row.put("studentId", qrStudentId(student)); row.put("status", active ? "UNMARKED" : "ABSENT"); missing.add(row);
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("success", true); result.put("sessionId", session.getId()); result.put("qrWindowId", session.getQrWindowId());
+        result.put("qrManaged", session.getQrWindowId() != null); result.put("isQrActive", active);
+        result.put("qrToken", active ? session.getQrToken() : null); result.put("qrExpiresAt", session.getQrExpiresAt());
+        result.put("remainingSeconds", active ? Math.max(0, java.time.Duration.between(java.time.Instant.now(), qrDeadline(session)).getSeconds()) : 0);
+        result.put("totalScans", verified.size()); result.put("totalStudentsMarked", verified.size());
+        result.put("attendanceRecords", currentSessionRecords(session));
+        result.put("verifiedStudents", verified); result.put("recentScans", verified.stream().limit(15).toList());
+        result.put("pendingStudents", active ? missing : List.of()); result.put("absentStudents", active ? List.of() : missing);
+        result.put("status", session.getStatus()); result.put("geofenceRequired", true); result.put("geofenceRadiusMeters", 100);
+        result.put("geofenceSource", "FACULTY_LIVE_LOCATION");
+        return result;
+    }
+
+    @Transactional
     public Map<String, Object> getQrSessionStatus(Long sessionId) {
-        ClassAttendanceSession session = classSessionRepo.findById(sessionId)
-                .orElseThrow(() -> new IllegalArgumentException("Lecture session not found with ID: " + sessionId));
-
-        boolean isActive = Boolean.TRUE.equals(session.getIsQrActive());
-        long remainingSeconds = 0;
-
-        if (isActive && session.getQrExpiresAt() != null) {
-            try {
-                LocalDateTime expiresAt = LocalDateTime.parse(session.getQrExpiresAt());
-                LocalDateTime now = LocalDateTime.now();
-                if (now.isAfter(expiresAt)) {
-                    isActive = false;
-                    session.setIsQrActive(false);
-                    session.setStatus("COMPLETED");
-                    classSessionRepo.save(session);
-                } else {
-                    remainingSeconds = Math.max(0, Duration.between(now, expiresAt).getSeconds());
-                }
-            } catch (Exception ignored) {
-            }
-        }
-
-        List<ClassAttendanceRecord> records = classRecordRepo.findBySessionId(sessionId);
-        List<Map<String, Object>> recentScans = new ArrayList<>();
-        int count = 0;
-        for (int i = records.size() - 1; i >= 0 && count < 15; i--) {
-            ClassAttendanceRecord r = records.get(i);
-            Map<String, Object> m = new LinkedHashMap<>();
-            m.put("studentId", r.getStudentId());
-            m.put("studentName", r.getStudentName());
-            m.put("studentRollNumber", r.getStudentRollNumber());
-            m.put("status", r.getStatus());
-            m.put("recordedAt", r.getRecordedAt());
-            m.put("distanceMeters", r.getDistanceMeters());
-            recentScans.add(m);
-            count++;
-        }
-
-        Map<String, Object> res = new LinkedHashMap<>();
-        res.put("sessionId", session.getId());
-        res.put("subjectCode", session.getSubjectCode());
-        res.put("subjectName", session.getSubjectName());
-        res.put("lectureNumber", session.getLectureNumber());
-        res.put("lectureTitle", session.getLectureTitle());
-        res.put("facultyName", session.getFacultyName());
-        res.put("isQrActive", isActive);
-        res.put("qrToken", isActive ? session.getQrToken() : null);
-        res.put("qrExpiresAt", session.getQrExpiresAt());
-        res.put("remainingSeconds", remainingSeconds);
-        res.put("durationMinutes", session.getQrDurationMinutes() != null ? session.getQrDurationMinutes() : 10);
-        res.put("geofenceRequired", session.getGeofenceRequired() != null ? session.getGeofenceRequired() : true);
-        res.put("totalScans", records.size());
-        res.put("status", session.getStatus());
-        res.put("recentScans", recentScans);
-        return res;
+        ClassAttendanceSession session = lockedQrSession(sessionId);
+        if (Boolean.TRUE.equals(session.getIsQrActive()) && !java.time.Instant.now().isBefore(qrDeadline(session))) closeQrWindow(session);
+        return qrStatusPayload(session);
     }
 
     @Transactional
     public Map<String, Object> stopQrAttendanceSession(Long sessionId, String facultyEmail) {
-        ClassAttendanceSession session = classSessionRepo.findById(sessionId)
-                .orElseThrow(() -> new IllegalArgumentException("Lecture session not found with ID: " + sessionId));
-
-        session.setIsQrActive(false);
-        session.setQrToken(null);
-        session.setStatus("COMPLETED");
-        session.setClosingTime(LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")));
-        classSessionRepo.save(session);
-
-        int totalMarked = classRecordRepo.findBySessionId(sessionId).size();
-
-        Map<String, Object> res = new LinkedHashMap<>();
-        res.put("success", true);
-        res.put("sessionId", session.getId());
-        res.put("subjectCode", session.getSubjectCode());
-        res.put("isQrActive", false);
-        res.put("totalStudentsMarked", totalMarked);
-        res.put("status", "COMPLETED");
-        res.put("message", "QR Attendance session turned OFF. Total attendance recorded: " + totalMarked);
-        return res;
+        ClassAttendanceSession session = lockedQrSession(sessionId); closeQrWindow(session); return qrStatusPayload(session);
     }
 
     @Transactional
-    public Map<String, Object> markStudentLectureAttendanceViaQr(
-            Long sessionId,
-            String studentEmail,
-            String submittedQrToken,
-            Double studentLat,
-            Double studentLon,
-            Double gpsAccuracy
-    ) {
-        // 1. Session verification
-        ClassAttendanceSession session = classSessionRepo.findById(sessionId)
-                .orElseThrow(() -> new IllegalArgumentException("Attendance session not found for ID: " + sessionId));
-
-        if (!Boolean.TRUE.equals(session.getIsQrActive())) {
-            throw new IllegalArgumentException("Attendance is currently turned OFF by the faculty for this class.");
+    public void finalizeExpiredQrSessions() {
+        for (ClassAttendanceSession candidate : classSessionRepo.findByIsQrActiveTrue()) {
+            ClassAttendanceSession session = lockedQrSession(candidate.getId());
+            if (!java.time.Instant.now().isBefore(qrDeadline(session))) closeQrWindow(session);
         }
+    }
 
-        // Check expiration
-        if (session.getQrExpiresAt() != null) {
-            try {
-                LocalDateTime expiresAt = LocalDateTime.parse(session.getQrExpiresAt());
-                if (LocalDateTime.now().isAfter(expiresAt)) {
-                    session.setIsQrActive(false);
-                    session.setStatus("COMPLETED");
-                    classSessionRepo.save(session);
-                    throw new IllegalArgumentException("The QR attendance window has expired. Faculty needs to open a new attendance window.");
-                }
-            } catch (Exception e) {
-                if (e instanceof IllegalArgumentException) throw (IllegalArgumentException) e;
-            }
+    private double requireQrLocation(ClassAttendanceSession session, Double lat, Double lon, Double accuracy) {
+        validateQrGps(lat, lon, accuracy);
+        if (session.getQrLatitude() == null || session.getQrLongitude() == null)
+            throw new IllegalArgumentException("Teacher must reopen attendance using live GPS before students can scan.");
+        double distance = qrDistanceMeters(lat, lon, session.getQrLatitude(), session.getQrLongitude());
+        if (distance > 100.0) throw new IllegalArgumentException(String.format("You are %.1fm from the teacher's QR location. Stay within 100m and retry.", distance));
+        return distance;
+    }
+
+    @Transactional
+    public Map<String, Object> verifyQrLocation(Long sessionId, Double lat, Double lon, Double accuracy) {
+        ClassAttendanceSession session = lockedQrSession(sessionId);
+        if (!Boolean.TRUE.equals(session.getIsQrActive()) || !java.time.Instant.now().isBefore(qrDeadline(session)))
+            throw new IllegalArgumentException("No active QR attendance window. Ask the teacher to turn attendance on.");
+        double distance = requireQrLocation(session, lat, lon, accuracy);
+        return Map.of("withinGeofence", true, "distanceMeters", Math.round(distance * 10.0) / 10.0, "geofenceRadiusMeters", 100);
+    }
+
+    @Transactional(noRollbackFor = IllegalArgumentException.class)
+    public Map<String, Object> markStudentLectureAttendanceViaQr(Long sessionId, String studentEmail, String submittedQrToken,
+                                                                Double studentLat, Double studentLon, Double gpsAccuracy) {
+        ClassAttendanceSession session = lockedQrSession(sessionId);
+        if (!Boolean.TRUE.equals(session.getIsQrActive())) throw new IllegalArgumentException("Attendance is turned off for this class.");
+        if (!java.time.Instant.now().isBefore(qrDeadline(session))) {
+            closeQrWindow(session); throw new IllegalArgumentException("The QR attendance window has expired.");
         }
-
-        // 2. Dynamic QR Token match check
-        if (submittedQrToken == null || submittedQrToken.isBlank()) {
-            throw new IllegalArgumentException("QR Code data is missing. Please point your camera to scan the live QR code.");
-        }
-
-        if (!submittedQrToken.trim().equals(session.getQrToken() != null ? session.getQrToken().trim() : "")) {
-            throw new IllegalArgumentException("QR Code Expired: This QR code has already been scanned or rotated. Please scan the current live QR code on the faculty screen!");
-        }
-
-        // 3. Duplicate attendance check at DB level
-        boolean alreadyMarked = classRecordRepo.existsBySessionIdAndStudentId(sessionId, studentEmail);
-        if (alreadyMarked) {
-            throw new IllegalArgumentException("Duplicate attendance: You have already marked attendance for this lecture session.");
-        }
-
-        // 4. Geofencing check (100m radius) if required
-        Double distance = null;
-        if (Boolean.TRUE.equals(session.getGeofenceRequired())) {
-            if (studentLat == null || studentLon == null) {
-                throw new IllegalArgumentException("GPS Location is required for Geofence validation (Step 1).");
-            }
-            if (locationService == null) {
-                throw new IllegalStateException("Location service is unavailable.");
-            }
-            Optional<InstituteLocation> locOpt = locationService.getCurrentLocation();
-            if (locOpt.isEmpty()) {
-                throw new IllegalStateException("College location has not been configured by Management.");
-            }
-            InstituteLocation college = locOpt.get();
-            distance = locationService.calculateDistance(studentLat, studentLon, college.getLatitude(), college.getLongitude());
-
-            if (distance > 100.0) {
-                throw new IllegalArgumentException(String.format(
-                        "Attendance REJECTED: You are %.1fm away from %s. Attendance is strictly restricted to within 100 meters of the campus.",
-                        distance, college.getInstituteName()
-                ));
-            }
-
-            if (gpsAccuracy != null && gpsAccuracy > 200.0) {
-                throw new IllegalArgumentException(String.format("GPS accuracy margin too high (%.0fm). Please enable High Accuracy GPS and retry.", gpsAccuracy));
-            }
-        }
-
-        // 5. Resolve Student Profile Information
-        String studentName = "Student";
-        String rollNumber = "22CS0101";
-        if (userRepo != null) {
-            Optional<User> uOpt = userRepo.findByEmail(studentEmail);
-            if (uOpt.isPresent()) {
-                studentName = uOpt.get().getName();
-                rollNumber = uOpt.get().getRollNumber() != null ? uOpt.get().getRollNumber() : rollNumber;
-            }
-        }
-
-        // 6. Record Student Attendance to MySQL Database
-        ClassAttendanceRecord record = new ClassAttendanceRecord();
-        record.setSessionId(session.getId());
-        record.setStudentId(studentEmail);
-        record.setStudentRollNumber(rollNumber);
-        record.setStudentName(studentName);
-        record.setSubjectCode(session.getSubjectCode());
-        record.setStatus("PRESENT");
-        record.setLatitude(studentLat);
-        record.setLongitude(studentLon);
-        record.setDistanceMeters(distance != null ? Math.round(distance * 10.0) / 10.0 : 0.0);
-        record.setGpsAccuracy(gpsAccuracy != null ? Math.round(gpsAccuracy * 10.0) / 10.0 : null);
-        record.setVerificationMethod("100M_GEOFENCE_AND_DYNAMIC_QR");
-        record.setMarkedBy("STUDENT_QR_SCAN");
-        record.setRemarks("Dynamic QR code verified & geofence validated (" + (distance != null ? Math.round(distance * 10.0) / 10.0 + "m" : "N/A") + ")");
-        record.setRecordedAt(LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")));
-
-        ClassAttendanceRecord savedRecord = classRecordRepo.save(record);
-
-        // 7. CRITICAL TWIST: AUTOMATIC ROTATION OF QR TOKEN
-        // Every time a student successfully scans the QR code, rotate the QR code immediately to a new unique token!
-        String nextQrToken = "PP-ATT-" + sessionId + "-" + UUID.randomUUID().toString();
-        session.setQrToken(nextQrToken);
-        session.setTotalQrScans((session.getTotalQrScans() != null ? session.getTotalQrScans() : 0) + 1);
-        classSessionRepo.save(session);
-
-        // 8. Prepare Confirmation
-        Map<String, Object> summary = getSubjectDetailsWithLectures(session.getSubjectCode(), studentEmail);
-
-        Map<String, Object> res = new LinkedHashMap<>();
-        res.put("success", true);
-        res.put("status", "PRESENT");
-        res.put("message", "Attendance confirmed! Dynamic QR code scanned and verified inside 100m geofence.");
-        res.put("recordId", savedRecord.getId());
-        res.put("sessionId", session.getId());
-        res.put("lectureNumber", session.getLectureNumber());
-        res.put("lectureTitle", session.getLectureTitle());
-        res.put("subjectCode", session.getSubjectCode());
-        res.put("subjectName", session.getSubjectName());
-        res.put("studentEmail", studentEmail);
-        res.put("studentName", studentName);
-        res.put("distanceMeters", savedRecord.getDistanceMeters());
-        res.put("markedAt", savedRecord.getRecordedAt());
-        res.put("verificationMethod", savedRecord.getVerificationMethod());
-        res.put("nextQrToken", nextQrToken); // new rotated token
-        res.put("subjectSummary", summary);
-
-        return res;
+        String identity = studentEmail == null ? "" : studentEmail.trim().toLowerCase();
+        Map<String, Object> student = qrRoster(session).stream().filter(row -> qrStudentId(row).equals(identity)).findFirst()
+                .orElseThrow(() -> new IllegalArgumentException("You are not in this class attendance roster."));
+        if (submittedQrToken == null || !submittedQrToken.equals(session.getQrToken()))
+            throw new IllegalArgumentException("QR code expired or rotated. Scan the current code on the teacher's screen.");
+        double distance = requireQrLocation(session, studentLat, studentLon, gpsAccuracy);
+        ClassAttendanceRecord record = classRecordRepo.findBySessionIdAndStudentId(sessionId, identity).orElseGet(ClassAttendanceRecord::new);
+        if (verifiedQrRecord(session, record)) throw new IllegalArgumentException("You have already scanned this QR attendance window.");
+        record.setSessionId(sessionId); record.setStudentId(identity); record.setStudentName((String) student.get("name"));
+        record.setStudentRollNumber((String) student.get("rollNumber")); record.setSubjectCode(session.getSubjectCode());
+        record.setStatus("PRESENT"); record.setLatitude(studentLat); record.setLongitude(studentLon); record.setDistanceMeters(distance);
+        record.setGpsAccuracy(gpsAccuracy); record.setQrWindowId(session.getQrWindowId());
+        record.setMarkedBy("STUDENT_QR_SCAN"); record.setVerificationMethod("LIVE_100M_GEOFENCE_AND_DYNAMIC_QR");
+        record.setRemarks("Verified QR scan within 100m of teacher's live location."); record.setRecordedAt(java.time.Instant.now().toString());
+        classRecordRepo.save(record);
+        session.setQrToken("PP-ATT-" + sessionId + "-" + UUID.randomUUID());
+        session.setTotalQrScans((session.getTotalQrScans() == null ? 0 : session.getTotalQrScans()) + 1); classSessionRepo.save(session);
+        return Map.of("success", true, "status", "PRESENT", "message", "QR scan verified within 100m. Attendance marked Present.",
+                "studentEmail", identity, "distanceMeters", distance, "markedAt", record.getRecordedAt());
     }
 
     public List<Map<String, Object>> getActiveQrSessions() {
-        List<ClassAttendanceSession> openSessions = classSessionRepo.findAll();
-        List<Map<String, Object>> activeList = new ArrayList<>();
-        LocalDateTime now = LocalDateTime.now();
-
-        for (ClassAttendanceSession s : openSessions) {
-            if (Boolean.TRUE.equals(s.getIsQrActive())) {
-                boolean valid = true;
-                if (s.getQrExpiresAt() != null) {
-                    try {
-                        LocalDateTime exp = LocalDateTime.parse(s.getQrExpiresAt());
-                        if (now.isAfter(exp)) {
-                            s.setIsQrActive(false);
-                            s.setStatus("COMPLETED");
-                            classSessionRepo.save(s);
-                            valid = false;
-                        }
-                    } catch (Exception ignored) {
-                    }
-                }
-                if (valid) {
-                    Map<String, Object> m = new LinkedHashMap<>();
-                    m.put("sessionId", s.getId());
-                    m.put("subjectCode", s.getSubjectCode());
-                    m.put("subjectName", s.getSubjectName());
-                    m.put("lectureNumber", s.getLectureNumber());
-                    m.put("lectureTitle", s.getLectureTitle());
-                    m.put("facultyName", s.getFacultyName());
-                    m.put("department", s.getDepartment());
-                    m.put("semester", s.getSemester());
-                    m.put("startTime", s.getStartTime());
-                    m.put("endTime", s.getEndTime());
-                    m.put("qrExpiresAt", s.getQrExpiresAt());
-                    m.put("geofenceRequired", s.getGeofenceRequired());
-                    activeList.add(m);
-                }
-            }
+        List<Map<String, Object>> result = new ArrayList<>();
+        for (ClassAttendanceSession session : classSessionRepo.findByIsQrActiveTrue()) {
+            if (session.getQrWindowId() == null || !java.time.Instant.now().isBefore(qrDeadline(session))) continue;
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("sessionId", session.getId()); row.put("subjectCode", session.getSubjectCode()); row.put("subjectName", session.getSubjectName());
+            row.put("facultyName", session.getFacultyName()); row.put("department", session.getDepartment()); row.put("semester", session.getSemester());
+            row.put("qrExpiresAt", session.getQrExpiresAt()); row.put("geofenceRequired", true); row.put("geofenceRadiusMeters", 100);
+            result.add(row);
         }
-        return activeList;
+        return result;
     }
 }

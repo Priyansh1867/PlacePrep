@@ -8,31 +8,18 @@ import {
   EyeOff,
   GraduationCap,
   Building,
-  Building2,
-  Briefcase,
-  BookOpen,
-  Award,
-  Users,
   CheckCircle2,
   AlertCircle,
   ShieldCheck,
-  Sparkles,
 } from 'lucide-react';
 import { AuthApi } from '../services/api';
-import { setCurrentUser, setGraduationBatch } from '../services/storage';
+import { setCurrentUser } from '../services/storage';
 import { isCollegeEmail } from '../pages/AuthPortalPage';
 import PlacePrepLogo from './PlacePrepLogo';
 import Button from './ui/Button';
 import Input from './ui/Input';
 import Select from './ui/Select';
 import { SIGNUP_BRANCHES } from '../data/initialAcademicRecords';
-import { DEMO_AUTOFILL_ACCOUNTS, autofillLoginFields } from '../data/demoAutofillAccounts';
-
-const demoAccountIcons = {
-  student: GraduationCap, tpo: Building2, management: ShieldCheck, hr: Briefcase,
-  teacher: BookOpen, hod: Award, coordinator: Users, director: ShieldCheck,
-};
-
 export default function AuthModal({ isOpen, onClose, onAuthSuccess, triggerBatchModal }) {
   const [tab, setTab] = useState('login'); // 'login' | 'signup'
   const [showPassword, setShowPassword] = useState(false);
@@ -42,14 +29,14 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, triggerBatch
 
   // Form State
   const [formData, setFormData] = useState({
-    name: 'Priyansh Jain',
-    email: 'priyansh.jain@example.edu',
-    password: 'password123',
-    confirmPassword: 'password123',
-    college: 'Indian Institute of Technology',
+    name: '',
+    email: '',
+    password: '',
+    confirmPassword: '',
+    college: '',
     branch: '',
     customBranch: '',
-    graduationBatch: '2026'
+    graduationBatch: ''
   });
 
   useEffect(() => {
@@ -67,36 +54,6 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, triggerBatch
     setSuccessMsg('');
   };
 
-  const handleAutofillModal = (account) => {
-    setFormData((current) => autofillLoginFields(current, account));
-    setErrorMsg('');
-    setSuccessMsg(`Autofilled credentials for ${account.label} (${account.email})`);
-  };
-
-  const handleQuickModalLogin = async (role) => {
-    const account = DEMO_AUTOFILL_ACCOUNTS.find((item) => item.role === role);
-    if (!account) return;
-    setLoading(true);
-    setErrorMsg('');
-    try {
-      const response = await AuthApi.login({ email: account.email, password: account.password });
-      if (!response?.user) throw new Error('Backend login did not return a user session.');
-      if (String(response.user.role || '').toLowerCase() !== account.role) {
-        AuthApi.logout();
-        throw new Error('This account does not have access to the selected role.');
-      }
-      const user = { ...response.user, authenticatedAt: new Date().toISOString() };
-      setCurrentUser(user);
-      setSuccessMsg(`Welcome, ${user.name}!`);
-      onAuthSuccess?.(user);
-      onClose();
-    } catch (error) {
-      setErrorMsg(error.message || 'Unable to sign in. Please try again.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
   const handleLogin = async (e) => {
     if (e?.preventDefault) e.preventDefault();
     if (!formData.email || !formData.password) {
@@ -112,7 +69,7 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, triggerBatch
         email: emailTrim,
         password: formData.password
       });
-      if (!res?.user) {
+      if (!res?.user || !res.token) {
         throw new Error('Backend login did not return a user session.');
       }
       const userObj = { ...res.user, authenticatedAt: new Date().toISOString() };
@@ -168,13 +125,9 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, triggerBatch
       if (!res?.user || String(res.user.role).toLowerCase() !== 'student') {
         throw new Error('Student registration did not return a student account.');
       }
-      setCurrentUser(res.user);
-      setGraduationBatch(formData.graduationBatch);
-      setSuccessMsg('Account created successfully! Welcome to PlacePrep.');
-      setTimeout(() => {
-        onAuthSuccess?.(res.user);
-        onClose();
-      }, 250);
+      setFormData(current => ({ ...current, password: '', confirmPassword: '' }));
+      setTab('login');
+      setSuccessMsg('Account created. Sign in with your email and password.');
     } catch (err) {
       setErrorMsg(err.message || 'Failed to register account.');
     } finally {
@@ -254,34 +207,6 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, triggerBatch
 
           {tab === 'login' ? (
             <div className="space-y-3.5">
-              {/* Autofill Demo Credentials Bar */}
-              <div className="p-2.5 rounded-xl bg-gradient-to-r from-orange-50 via-slate-50 to-indigo-50/60 border border-orange-200/70">
-                <div className="flex items-center justify-between mb-1.5 px-0.5">
-                  <div className="flex items-center gap-1.5 text-xs font-bold text-slate-800">
-                    <Sparkles className="w-3.5 h-3.5 text-orange-500 animate-pulse" />
-                    <span>Autofill Demo Credentials</span>
-                  </div>
-                  <span className="text-[9.5px] font-semibold text-orange-700 bg-orange-100/80 px-1.5 py-0.5 rounded-full">
-                    Click to Autofill
-                  </span>
-                </div>
-                <div className="grid grid-cols-2 gap-1.5">
-                  {DEMO_AUTOFILL_ACCOUNTS.map((account) => {
-                    const AccountIcon = demoAccountIcons[account.role];
-                    return (
-                      <button key={account.role} type="button" onClick={() => handleAutofillModal(account)}
-                        title={`Autofill credentials for ${account.name} (${account.email})`}
-                        className="p-1.5 rounded-lg bg-white border border-slate-200/90 hover:border-orange-500 text-left cursor-pointer transition shadow-2xs flex items-center justify-between group">
-                        <div className="flex items-center gap-1.5 min-w-0">
-                          <AccountIcon className="w-3.5 h-3.5 text-orange-600 shrink-0" />
-                          <span className="text-[11px] font-bold text-slate-800 group-hover:text-orange-600 truncate">{account.label}</span>
-                        </div>
-                        <span className="text-[9px] text-slate-400 truncate ml-1">{account.badge}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
               <form onSubmit={handleLogin} className="space-y-3.5">
                 <Input
                   label="Email Address"
@@ -406,7 +331,7 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, triggerBatch
                   value={formData.graduationBatch}
                   onChange={handleChange}
                   options={[
-                    { value: '2026', label: '2026 Batch' },
+                    { value: '', label: '2026 Batch' },
                     { value: '2027', label: '2027 Batch' },
                     { value: '2028', label: '2028 Batch' },
                     { value: '2029', label: '2029 Batch' }
@@ -459,22 +384,6 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, triggerBatch
             </form>
           )}
 
-          {/* Quick Demo Access Bar */}
-          <div className="pt-3 border-t border-slate-100">
-            <p className="text-[11px] font-bold text-[#64748B] text-center mb-2 uppercase tracking-wider">
-              1-Click Demo Evaluation Profiles
-            </p>
-            <div className="grid grid-cols-2 gap-2">
-              <Button size="sm" variant="secondary" disabled={loading}
-                onClick={() => handleQuickModalLogin('student')} className="w-full">
-                Demo Student
-              </Button>
-              <Button size="sm" variant="secondary" disabled={loading}
-                onClick={() => handleQuickModalLogin('management')} className="w-full">
-                Demo Admin
-              </Button>
-            </div>
-          </div>
         </div>
       </div>
     </div>

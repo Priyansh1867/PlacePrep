@@ -4,6 +4,8 @@ import com.placeprep.model.User;
 import com.placeprep.repository.UserRepository;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.core.env.Environment;
+import org.springframework.core.env.Profiles;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -13,9 +15,16 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 @Service
 public class UserService {
+
+    private static final Set<String> SHOWCASE_ROLES = Set.of(
+            "student", "teacher", "hod", "management", "tpo", "coordinator", "hr", "director");
+
+    @Autowired
+    private Environment environment;
 
     private final PasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
 
@@ -154,8 +163,11 @@ public class UserService {
         user.setStatus("ACTIVE");
         user.setResetPasswordToken(null);
         user.setResetPasswordExpiry(null);
-        // Public registration cannot grant placement staff or administrator privileges.
+        String requestedRole = user.getRole();
         user.setRole("student");
+        if (isShowcaseRegistrationEnabled() && requestedRole != null && SHOWCASE_ROLES.contains(requestedRole)) {
+            user.setRole(requestedRole);
+        }
         if (user.getSavedCompanyIds() == null) {
             user.setSavedCompanyIds(new ArrayList<>());
         }
@@ -171,6 +183,14 @@ public class UserService {
         return userRepository.save(user);
     }
 
+    private boolean isShowcaseRegistrationEnabled() {
+        return environment != null
+                && environment.getProperty("placeprep.showcase.registration", Boolean.class, false)
+                && environment.acceptsProfiles(Profiles.of("test"))
+                && "127.0.0.1".equals(environment.getProperty("server.address"))
+                && "jdbc:h2:mem:placeprep_showcase".equals(environment.getProperty("spring.datasource.url"));
+    }
+
     public User login(String email, String password) {
         if (email == null || email.trim().isEmpty()) {
             throw new IllegalArgumentException("Email is required");
@@ -181,33 +201,10 @@ public class UserService {
             throw new IllegalArgumentException("Invalid email or password");
         }
 
-        // Resolve known demo email aliases
-        if ("hod.cse@dtu.ac.in".equals(cleanEmail)) {
-            cleanEmail = "hod@placeprep.com";
-        } else if ("neha.sharma@dtu.ac.in".equals(cleanEmail)) {
-            cleanEmail = "teacher@placeprep.com";
-        }
-
-        // 1. First check if user exists by email and exact password or demo fallback
-        java.util.Optional<User> byEmailAndPass = userRepository.findByEmailAndPassword(cleanEmail, password);
-        if (byEmailAndPass.isEmpty()) {
-            if ("password123".equals(password)) {
-                byEmailAndPass = userRepository.findByEmailAndPassword(cleanEmail, "demo123");
-            } else if ("demo123".equals(password)) {
-                byEmailAndPass = userRepository.findByEmailAndPassword(cleanEmail, "password123");
-            }
-        }
-        if (byEmailAndPass.isPresent()) {
-            User user = byEmailAndPass.get();
-            if ("SUSPENDED".equalsIgnoreCase(user.getStatus())) {
-                throw new IllegalArgumentException("Account is suspended. Please contact the administrator.");
-            }
-            return user;
-        }
         User user = userRepository.findByEmail(cleanEmail)
                 .orElseThrow(() -> new IllegalArgumentException("Invalid email or password"));
         String storedPassword = user.getPassword();
-        boolean legacyPlaintext = storedPassword != null && storedPassword.equals(password);
+        boolean legacyPlaintext = storedPassword != null && !storedPassword.startsWith("$2") && storedPassword.equals(password);
         if (!legacyPlaintext && (storedPassword == null || !passwordEncoder.matches(password, storedPassword))) {
             throw new IllegalArgumentException("Invalid email or password");
         }
@@ -219,6 +216,21 @@ public class UserService {
             userRepository.save(user);
         }
         return user;
+    }
+
+    @Transactional
+    public void resetHodPassword(Long userId, String password) {
+        if (password == null || password.isBlank() || password.length() < 8
+                || password.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 72) {
+            throw new IllegalArgumentException("Enter a password with at least 8 characters and at most 72 UTF-8 bytes.");
+        }
+        User user = getUserById(userId);
+        if (!"HOD".equalsIgnoreCase(user.getRole())) {
+            throw new IllegalArgumentException("Select an HOD account.");
+        }
+        user.setPassword(passwordEncoder.encode(password));
+        user.setResetPasswordToken(null);
+        user.setResetPasswordExpiry(null);
     }
 
     public User getUserById(Long id) {

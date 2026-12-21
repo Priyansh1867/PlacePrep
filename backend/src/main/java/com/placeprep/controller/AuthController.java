@@ -41,7 +41,9 @@ public class AuthController {
 
     private Map<String, Object> buildAuthResponse(User user, String token) {
         Map<String, Object> resp = new java.util.LinkedHashMap<>();
-        resp.put("token", token);
+        if (token != null) {
+            resp.put("token", token);
+        }
         resp.put("user", user);
         resp.put("id", user.getId());
         resp.put("name", user.getName());
@@ -115,8 +117,7 @@ public class AuthController {
     public ResponseEntity<?> register(@RequestBody User user) {
         try {
             User created = userService.register(user);
-            String token = tokenService != null ? tokenService.generateToken(created.getId(), created.getEmail(), created.getRole()) : unavailableTokenService();
-            return ResponseEntity.status(HttpStatus.CREATED).body(buildAuthResponse(created, token));
+            return ResponseEntity.status(HttpStatus.CREATED).body(buildAuthResponse(created, null));
         } catch (IllegalArgumentException e) {
             return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(Collections.singletonMap("error", e.getMessage()));
         } catch (Exception e) {

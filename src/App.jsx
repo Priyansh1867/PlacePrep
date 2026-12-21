@@ -39,6 +39,7 @@ const MyApplicationsPage = lazy(() => import('./pages/MyApplicationsPage'));
 const StudentOnboardingPage = lazy(() => import('./pages/StudentOnboardingPage'));
 const OpportunitiesHubView = lazy(() => import('./components/opportunities/OpportunitiesHubView'));
 
+import { getAuthToken } from './services/api';
 import { getCompanies, getCurrentUser } from './services/storage';
 import BackNavButton, { getRoleDefaultDashboard } from './components/ui/BackNavButton';
 import { needsPageBackNavigation, getBackFallback } from './utils/navigation';
@@ -52,6 +53,19 @@ const VALID_ROUTES = new Set([
   'syllabus-governance', 'resume-ats', 'resume-checker', 'ats-checker',
   'opportunities', 'off-campus', 'hackathons', 'internships'
 ]);
+
+const portalByRoute = {
+  'institute-portal': 'institute',
+  'placement-portal': 'placement',
+  'student-onboarding': 'placement',
+  'management-portal': 'management',
+};
+
+const rolesByPortal = {
+  institute: ['student', 'teacher', 'hod'],
+  placement: ['student', 'tpo', 'coordinator', 'hr', 'director'],
+  management: ['management'],
+};
 
 function getInitialRoute() {
   if (typeof window !== 'undefined' && window.location.hash) {
@@ -271,6 +285,10 @@ export default function App() {
     );
   }
 
+  const requiredPortal = portalByRoute[currentRoute];
+  const sessionRole = getAuthToken() ? getCurrentUser()?.role?.toLowerCase() : null;
+  const needsPortalSignIn = requiredPortal && !rolesByPortal[requiredPortal].includes(sessionRole);
+
   const isGuidedFlowRoute = ['gateway', 'home', 'auth-portal', 'student-onboarding', 'institute-portal', 'placement-portal', 'management-portal'].includes(currentRoute);
 
   return (
@@ -310,18 +328,18 @@ export default function App() {
 
         
         {/* 2. DEDICATED LOGIN / REGISTER PAGE for selected portal */}
-        {currentRoute === 'auth-portal' && (
+        {(currentRoute === 'auth-portal' || needsPortalSignIn) && (
           <AuthPortalPage
-            initialPortal={selectedAuthPortal}
-            initialMode={authPortalInitialMode}
-            initialRole={authPortalInitialRole}
+            initialPortal={needsPortalSignIn ? requiredPortal : selectedAuthPortal}
+            initialMode={needsPortalSignIn ? 'login' : authPortalInitialMode}
+            initialRole={needsPortalSignIn ? (requiredPortal === 'management' ? 'management' : null) : authPortalInitialRole}
             onAuthSuccess={handleAuthSuccess}
             onBackToGateway={() => handleBack('gateway')}
           />
         )}
 
         {/* 2b. MULTI-STEP STUDENT PROFILE COMPLETION WIZARD */}
-        {currentRoute === 'student-onboarding' && (
+        {currentRoute === 'student-onboarding' && !needsPortalSignIn && (
           <StudentOnboardingPage
             onComplete={() => {
               setAuthorizedPortal('placement');
@@ -333,7 +351,7 @@ export default function App() {
 
         
         {/* 3. INSTITUTE PORTAL (Teacher, HOD, Students) */}
-        {currentRoute === 'institute-portal' && (
+        {currentRoute === 'institute-portal' && !needsPortalSignIn && (
           <InstitutePortalPage
             onNavigate={handleNavigate}
             onBack={handleBack}
@@ -344,7 +362,7 @@ export default function App() {
 
         
         {/* 4. PLACEMENT PORTAL (HR, Director, TPO, Coordinator) */}
-        {currentRoute === 'placement-portal' && (
+        {currentRoute === 'placement-portal' && !needsPortalSignIn && (
           <PlacementPortalPage
             onNavigate={handleNavigate}
             onBack={handleBack}
@@ -529,7 +547,7 @@ export default function App() {
 
         
         {/* 23. MANAGEMENT PORTAL (COLLEGE LOCATION & GEOFENCING) */}
-        {currentRoute === 'management-portal' && (
+        {currentRoute === 'management-portal' && !needsPortalSignIn && (
           <ManagementPortalPage
             onNavigate={handleNavigate}
             onBack={handleBack}

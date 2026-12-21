@@ -36,7 +36,7 @@ public class AuthTokenFilter extends OncePerRequestFilter {
             tokenData = tokenService.validateToken(token);
             if (tokenData != null) {
                 var currentUser = userRepository.findById(tokenData.getUserId());
-                if (currentUser.isPresent() && "SUSPENDED".equalsIgnoreCase(currentUser.get().getStatus())) {
+                if (currentUser.isEmpty() || "SUSPENDED".equalsIgnoreCase(currentUser.get().getStatus())) {
                     tokenData = null;
                 }
             }
@@ -50,18 +50,6 @@ public class AuthTokenFilter extends OncePerRequestFilter {
             response.getWriter().write("{\"message\":\"Your login session expired. Sign out and sign in again, then retry.\"}");
             return;
         }
-        if (tokenData == null && !attendanceWrite) {
-            String userRole = request.getHeader("X-User-Role");
-            String userEmail = request.getHeader("X-User-Email");
-            if (userRole != null && !userRole.trim().isEmpty()) {
-                String role = userRole.trim().toUpperCase();
-                String email = userEmail != null && !userEmail.trim().isEmpty()
-                        ? userEmail.trim().toLowerCase()
-                        : role.toLowerCase() + "@placeprep.com";
-                tokenData = new TokenService.TokenData(1L, email, role);
-            }
-        }
-
         if (tokenData != null) {
             String role = tokenData.getRole() != null ? tokenData.getRole().toUpperCase() : "STUDENT";
             SimpleGrantedAuthority authority = new SimpleGrantedAuthority("ROLE_" + role);

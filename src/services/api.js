@@ -37,12 +37,7 @@ const API_BASE = getApiBase();
 export function getAuthToken() {
   try {
     const token = localStorage.getItem('placeprep_auth_token') || localStorage.getItem('placeprep_token');
-    if (token) return token;
-    const user = getCurrentUser();
-    if (user?.role) {
-      return `demo_${user.role.toLowerCase()}`;
-    }
-    return null;
+    return token?.startsWith('pp_') ? token : null;
   } catch {
     return null;
   }
@@ -131,7 +126,6 @@ export const AuthApi = {
       method: 'POST',
       body: JSON.stringify(data)
     });
-    if (res && res.token) setAuthToken(res.token);
     return res;
   },
 
@@ -796,6 +790,17 @@ function calculateLocalDistance(lat1, lon1, lat2, lon2) {
 
 // 15. Management & GPS Attendance API
 export const ManagementApi = {
+  listHodAccounts() {
+    return request('/management/hod-accounts');
+  },
+
+  resetHodPassword(id, password) {
+    return request(`/management/hod-accounts/${id}/password`, {
+      method: 'PUT',
+      body: JSON.stringify({ password }),
+    });
+  },
+
   async getInstituteLocation() {
     try {
       const res = await request('/management/institute/location');
@@ -1249,26 +1254,11 @@ export const MasterTimetableApi = {
     if (currentUser?.role) headers['X-User-Role'] = currentUser.role.toUpperCase();
     if (currentUser?.email) headers['X-User-Email'] = currentUser.email;
 
-    let res = await fetch(`${API_BASE}/management/timetables/import`, {
+    const res = await fetch(`${API_BASE}/management/timetables/import`, {
       method: 'POST',
       headers,
       body: formData
     });
-
-    if (!res.ok && res.status === 401) {
-      const demoRole = (currentUser?.role || 'management').toUpperCase();
-      const demoEmail = currentUser?.email || 'management@placeprep.com';
-      const retryHeaders = {
-        'Authorization': `Bearer demo_${demoRole.toLowerCase()}`,
-        'X-User-Role': demoRole,
-        'X-User-Email': demoEmail
-      };
-      res = await fetch(`${API_BASE}/management/timetables/import`, {
-        method: 'POST',
-        headers: retryHeaders,
-        body: formData
-      });
-    }
 
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));

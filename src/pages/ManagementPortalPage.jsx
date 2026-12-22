@@ -31,6 +31,7 @@ import { getCurrentUser } from '../services/storage';
 import { ManagementApi } from '../services/api';
 import PortalModuleCards from '../components/PortalModuleCards';
 import UserProfileModal from '../components/profile/UserProfileModal';
+import HodAccountManagement from '../components/management/HodAccountManagement';
 import MasterTimetableManagement from '../components/management/MasterTimetableManagement';
 
 import L from 'leaflet';
@@ -48,6 +49,7 @@ L.Icon.Default.mergeOptions({
 const SECTIONS = [
   { id: 'overview', label: 'Dashboard Overview', icon: BarChart3, badge: 'Live' },
   { id: 'master-timetable', label: 'Master Timetable', icon: CalendarClock, badge: 'Management' },
+  { id: 'hod-accounts', label: 'HOD Accounts', icon: UserCheck },
   { id: 'institute-profile', label: 'Institute Profile', icon: Building2 },
   { id: 'manage-location', label: 'Manage College Location', icon: MapPin, badge: 'GPS' },
   { id: 'geofence', label: 'Geofencing Settings', icon: Shield, badge: '100m Fixed' },
@@ -298,6 +300,8 @@ export default function ManagementPortalPage({ onNavigate }) {
         )}
 
         {/* INSTITUTE PROFILE */}
+        {activeTab === 'hod-accounts' && <HodAccountManagement />}
+
         {activeTab === 'institute-profile' && (
           <InstituteProfileSection
             instituteLocation={instituteLocation}

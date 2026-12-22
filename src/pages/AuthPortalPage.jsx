@@ -6,7 +6,7 @@ import {
 } from 'lucide-react';
 import PlacePrepLogo from '../components/PlacePrepLogo';
 import campusLoginHero from '../assets/images/campus_dusk_bg.jpg';
-import { getCurrentUser, setCurrentUser, setPortalMode, setPortalRole, setGraduationBatch, findRegisteredUser, saveRegisteredUser } from '../services/storage';
+import { setCurrentUser, setPortalMode, setPortalRole, setGraduationBatch } from '../services/storage';
 import { AuthApi } from '../services/api';
 import { SIGNUP_BRANCHES } from '../data/initialAcademicRecords';
 
@@ -31,99 +31,23 @@ const rolesByPortal = {
   ],
 };
 
-const defaultRoleFor = (portal) => (portal === 'placement' ? 'tpo' : 'student');
+// Public credentials for the isolated local Student demo account.
+const studentDemo = { email: 'student@demo.placeprep.edu', password: 'PlacePrepDemo2026' };
 
-export const HARDCODED_ACCOUNTS = [
-  {
-    role: 'student',
-    portal: 'institute',
-    label: 'Student',
-    icon: GraduationCap,
-    email: 'priyansh.jain@example.edu',
-    password: 'password123',
-    name: 'Priyansh Jain',
-    badge: 'Student',
-    accent: 'bg-blue-50 text-blue-800 border-blue-200/90 hover:bg-blue-600 hover:text-white',
-  },
-  {
-    role: 'tpo',
-    portal: 'placement',
-    label: 'TPO Officer',
-    icon: Building2,
-    email: 'tpo@placeprep.edu',
-    password: 'password123',
-    name: 'Prof. Rajesh Raman',
-    badge: 'TPO Cell',
-    accent: 'bg-emerald-50 text-emerald-800 border-emerald-200/90 hover:bg-emerald-600 hover:text-white',
-  },
-  {
-    role: 'management',
-    portal: 'management',
-    label: 'Management',
-    icon: ShieldCheck,
-    email: 'management@placeprep.com',
-    password: 'password123',
-    name: 'Dr. Ramesh Gupta',
-    badge: 'Operations',
-    accent: 'bg-teal-50 text-teal-800 border-teal-200/90 hover:bg-teal-600 hover:text-white',
-  },
-  {
-    role: 'hr',
-    portal: 'placement',
-    label: 'Recruiter',
-    icon: Briefcase,
-    email: 'recruiter@placeprep.com',
-    password: 'password123',
-    name: 'Sarah Jenkins',
-    badge: 'Google',
-    company: 'Google',
-    accent: 'bg-amber-50 text-amber-800 border-amber-200/90 hover:bg-amber-600 hover:text-white',
-  },
-  {
-    role: 'teacher',
-    portal: 'institute',
-    label: 'Faculty',
-    icon: BookOpen,
-    email: 'teacher@placeprep.com',
-    password: 'password123',
-    name: 'Dr. Neha Sharma',
-    badge: 'CSE Faculty',
-    accent: 'bg-violet-50 text-violet-800 border-violet-200/90 hover:bg-violet-600 hover:text-white',
-  },
-  {
-    role: 'hod',
-    portal: 'institute',
-    label: 'HOD',
-    icon: Award,
-    email: 'hod@placeprep.com',
-    password: 'password123',
-    name: 'Prof. Alok Verma',
-    badge: 'HOD CSE',
-    accent: 'bg-rose-50 text-rose-800 border-rose-200/90 hover:bg-rose-600 hover:text-white',
-  },
-  {
-    role: 'coordinator',
-    portal: 'placement',
-    label: 'Coordinator',
-    icon: Users,
-    email: 'coordinator@placeprep.com',
-    password: 'password123',
-    name: 'Prof. Ananya Gupta',
-    badge: 'Logistics',
-    accent: 'bg-cyan-50 text-cyan-800 border-cyan-200/90 hover:bg-cyan-600 hover:text-white',
-  },
-  {
-    role: 'director',
-    portal: 'placement',
-    label: 'Director',
-    icon: ShieldCheck,
-    email: 'director@placeprep.com',
-    password: 'password123',
-    name: 'Dr. Vikramaditya Sen',
-    badge: 'Executive',
-    accent: 'bg-indigo-50 text-indigo-800 border-indigo-200/90 hover:bg-indigo-600 hover:text-white',
-  },
-];
+const showcaseDemo = import.meta.env.DEV && import.meta.env.VITE_PLACEPREP_SHOWCASE === 'true';
+
+const demoEmailByRole = {
+  student: studentDemo.email,
+  teacher: 'teacher@placeprep.com',
+  hod: 'hod@placeprep.com',
+  management: import.meta.env.VITE_MANAGEMENT_EMAIL || 'management@placeprep.com',
+  tpo: 'tpo@placeprep.edu',
+  coordinator: 'coordinator@placeprep.com',
+  hr: 'recruiter@placeprep.com',
+  director: 'director@placeprep.com',
+};
+
+const defaultRoleFor = (portal) => (portal === 'placement' ? 'tpo' : 'student');
 
 export const isCollegeEmail = (email) => {
   if (!email || typeof email !== 'string') return false;
@@ -154,27 +78,9 @@ export default function AuthPortalPage({ initialPortal = 'institute', initialMod
     if (initialRole) setSelectedRole(initialRole);
   }, [initialPortal, initialMode, initialRole]);
 
-  const defaultAcc = useMemo(() => {
-    return HARDCODED_ACCOUNTS.find((a) => a.role === defaultRoleFor(safeInitialPortal)) || HARDCODED_ACCOUNTS[0];
-  }, [safeInitialPortal]);
-
-  const [formData, setFormData] = useState(() => {
-    const existing = typeof getCurrentUser === 'function' ? getCurrentUser() : null;
-    return {
-      fullName: existing?.name || defaultAcc.name,
-      email: existing?.email || defaultAcc.email,
-      password: initialMode === 'register' ? '' : defaultAcc.password,
-      confirmPassword: '',
-      rollNumber: existing?.rollNumber || '2024/CSE/084',
-      college: existing?.college || 'Indian Institute of Technology',
-      branch: '',
-      customBranch: '',
-      batch: existing?.graduationBatch || '2026',
-      department: existing?.department || 'Computer Science & Engineering',
-      designation: defaultAcc.badge,
-      companyName: 'Google',
-      adminKey: '',
-    };
+  const [formData, setFormData] = useState({
+    fullName: '', email: '', password: '', confirmPassword: '',
+    rollNumber: '', college: '', branch: '', customBranch: '', batch: '',
   });
 
   useEffect(() => {
@@ -187,57 +93,89 @@ export default function AuthPortalPage({ initialPortal = 'institute', initialMod
   const activePortal = useMemo(() => portalOptions.find((item) => item.id === portalBranch), [portalBranch]);
   const ActivePortalIcon = activePortal.icon;
   const roleOptions = rolesByPortal[portalBranch];
+  const staffRegistration = authMode === 'register' && selectedRole !== 'student' && !showcaseDemo;
 
   const handleRoleSelect = (roleId) => {
     setSelectedRole(roleId);
     setErrorMsg('');
-    const acc = HARDCODED_ACCOUNTS.find((a) => a.role === roleId);
-    if (acc) {
-      setFormData((prev) => ({
-        ...prev,
-        email: acc.email,
-        password: authMode === 'register' ? '' : acc.password,
-        confirmPassword: '',
-        fullName: acc.name,
-        designation: acc.badge,
-      }));
-    }
+    setSuccessMsg('');
   };
 
   const changePortal = (branch) => {
     setPortalBranch(branch);
-    const targetRole = defaultRoleFor(branch);
-    setSelectedRole(targetRole);
-    setErrorMsg('');
-    setSuccessMsg('');
-    const acc = HARDCODED_ACCOUNTS.find((a) => a.role === targetRole);
-    if (acc) {
-      setFormData((prev) => ({
-        ...prev,
-        email: acc.email,
-        password: authMode === 'register' ? '' : acc.password,
-        confirmPassword: '',
-        fullName: acc.name,
-        designation: acc.badge,
-      }));
-    }
+    handleRoleSelect(defaultRoleFor(branch));
   };
 
-  const handleAutofill = (acc) => {
-    setSelectedRole(acc.role);
-    if (acc.portal && acc.portal !== 'management') {
-      setPortalBranch(acc.portal);
-    }
-    setFormData((prev) => ({
-      ...prev,
-      email: acc.email,
-      password: acc.password,
-      confirmPassword: acc.password,
-      fullName: acc.name,
-      designation: acc.badge,
-    }));
+  const changeAuthMode = (mode) => {
+    setFormData(current => ({ ...current, password: '', confirmPassword: '' }));
+    setShowPassword(false);
+    setAuthMode(mode);
     setErrorMsg('');
-    setSuccessMsg(`Autofilled credentials for ${acc.label} (${acc.email})`);
+    setSuccessMsg('');
+  };
+
+  const signIn = async (email, password) => {
+    const response = await AuthApi.login({ email, password });
+    const user = response?.user;
+    if (!user || !response.token) throw new Error('Unable to start a sign-in session.');
+    if (String(user.role).toLowerCase() !== selectedRole) {
+      AuthApi.logout();
+      throw new Error('Choose the role assigned to your account and try again.');
+    }
+    const destinationPortal = user.role === 'management' ? 'management' : portalBranch;
+    setCurrentUser(user);
+    setPortalMode(destinationPortal);
+    setPortalRole(user.role);
+    if (user.graduationBatch) setGraduationBatch(user.graduationBatch);
+
+    // Determine redirect target strictly for Student in Placement Portal
+    let targetRoute = null;
+    if (destinationPortal === 'placement' && (selectedRole === 'student' || user.role === 'student')) {
+      const isProfileComplete = user.onboardingCompleted === true && user.onboardingStatus === 'COMPLETED';
+      if (!isProfileComplete) {
+        targetRoute = 'student-onboarding';
+      } else {
+        targetRoute = 'placement-portal';
+      }
+    }
+
+    onAuthSuccess(user, destinationPortal, targetRoute);
+  };
+
+  const autofillDemo = async () => {
+    const email = showcaseDemo
+      ? `${selectedRole}@demo.placeprep.edu`
+      : demoEmailByRole[selectedRole].trim().toLowerCase();
+    const enteredPassword = formData.email.trim().toLowerCase() === email ? formData.password : '';
+    setFormData(current => ({ ...current, email, password: enteredPassword }));
+    setErrorMsg('');
+    setSuccessMsg('');
+
+    if (!import.meta.env.DEV || isSubmitting) return;
+
+    setIsSubmitting(true);
+    try {
+      let password = showcaseDemo || selectedRole === 'student' ? studentDemo.password : enteredPassword;
+      if (!password && window.PasswordCredential && navigator.credentials) {
+        const saved = await navigator.credentials
+          .get({ password: true, mediation: 'required' })
+          .catch(() => null);
+        if (saved?.type === 'password' && saved.id.toLowerCase() === email) {
+          password = saved.password;
+        }
+      }
+
+      if (!password) {
+        setErrorMsg('Enter or select the saved demo password, then click Demo autofill.');
+        return;
+      }
+
+      await signIn(email, password);
+    } catch (error) {
+      setErrorMsg(error.message || 'Unable to sign in with this demo account.');
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   const handleInputChange = (event) => {
@@ -245,67 +183,16 @@ export default function AuthPortalPage({ initialPortal = 'institute', initialMod
     setFormData((current) => ({ ...current, [name]: value }));
   };
 
-  const handleQuickLogin = async (acc) => {
-    setErrorMsg('');
-    setIsSubmitting(true);
-    try {
-      const destinationPortal = acc.role === 'management' ? 'management' : (acc.portal || portalBranch);
-      let user = null;
-      try {
-        const response = await AuthApi.login({ email: acc.email, password: acc.password });
-        if (response?.user) {
-          user = response.user;
-          if (response.token) {
-            localStorage.setItem('placeprep_token', response.token);
-            localStorage.setItem('placeprep_auth_token', response.token);
-          }
-        }
-      } catch (e) {
-        console.warn('API login skipped, using guaranteed hardcoded login:', e);
-      }
-
-      if (!user) {
-        user = {
-          id: Math.floor(Math.random() * 9000) + 1000,
-          name: acc.name,
-          email: acc.email,
-          role: acc.role,
-          branch: acc.role === 'student' ? 'Computer Science & Engineering' : acc.badge,
-          college: 'Indian Institute of Technology',
-          rollNumber: acc.role === 'student' ? '2024/CSE/084' : undefined,
-          graduationBatch: acc.role === 'student' ? '2026' : undefined,
-          status: 'ACTIVE',
-          onboardingCompleted: true,
-        };
-        const demoTok = `demo_${acc.role.toLowerCase()}`;
-        localStorage.setItem('placeprep_token', demoTok);
-        localStorage.setItem('placeprep_auth_token', demoTok);
-      }
-
-      setCurrentUser(user);
-      setPortalMode(destinationPortal);
-      setPortalRole(user.role);
-      if (user.graduationBatch) setGraduationBatch(user.graduationBatch);
-      setSuccessMsg(`Logged in as ${user.name} (${acc.label})`);
-      setTimeout(() => {
-        onAuthSuccess(user, destinationPortal);
-      }, 150);
-    } catch (err) {
-      setErrorMsg(err.message || 'Login failed');
-    } finally {
-      setIsSubmitting(false);
-    }
-  };
-
   const handleSubmit = async (event) => {
     event.preventDefault();
     setErrorMsg('');
+    setSuccessMsg('');
     setIsSubmitting(true);
     try {
       const email = formData.email.trim().toLowerCase();
       if (!email || !formData.password) throw new Error('Enter your email and password.');
       if (authMode === 'register') {
-        if (selectedRole === 'management') throw new Error('Management accounts must be created by an administrator.');
+        if (staffRegistration) throw new Error('Staff accounts must be created by an administrator.');
         if (!formData.fullName.trim()) throw new Error('Enter your full name.');
         if (selectedRole === 'student') {
           if (!formData.branch || !formData.branch.trim()) throw new Error('Please select your branch.');
@@ -317,89 +204,26 @@ export default function AuthPortalPage({ initialPortal = 'institute', initialMod
         if (formData.password !== formData.confirmPassword) throw new Error('Passwords do not match.');
       }
 
-      const effectiveBranch = selectedRole === 'student'
-        ? (formData.branch === 'Other' ? formData.customBranch.trim() : formData.branch)
-        : (formData.branch || formData.department);
-
-      let user = null;
-      let destinationPortal = selectedRole === 'management' ? 'management' : portalBranch;
-
-      try {
-        const response = authMode === 'register'
-          ? await AuthApi.register({
-              name: formData.fullName.trim(),
-              email,
-              password: formData.password,
-              college: formData.college,
-              branch: effectiveBranch,
-              graduationBatch: formData.batch,
-              role: selectedRole,
-              rollNumber: formData.rollNumber,
-              department: formData.department,
-              designation: formData.designation,
-              company: formData.companyName,
-            })
-          : await AuthApi.login({ email, password: formData.password });
-
-        if (response?.user) {
-          user = {
-            ...response.user,
-            branch: effectiveBranch || response.user.branch,
-            customBranch: formData.branch === 'Other' ? formData.customBranch.trim() : ''
-          };
-          if (response.token) {
-            localStorage.setItem('placeprep_token', response.token);
-            localStorage.setItem('placeprep_auth_token', response.token);
-          }
-        }
-      } catch (backendErr) {
-        console.warn('Backend login fallback applied:', backendErr);
-        const matchingAcc = HARDCODED_ACCOUNTS.find((a) => a.email.toLowerCase() === email || a.role === selectedRole);
-        const fallbackRole = selectedRole || matchingAcc?.role || 'student';
-        const demoTok = `demo_${fallbackRole.toLowerCase()}`;
-        localStorage.setItem('placeprep_token', demoTok);
-        localStorage.setItem('placeprep_auth_token', demoTok);
-        user = {
-          id: Math.floor(Math.random() * 9000) + 1000,
-          name: formData.fullName?.trim() || matchingAcc?.name || email.split('@')[0],
+      if (authMode === 'register') {
+        const response = await AuthApi.register({
+          name: formData.fullName.trim(),
           email,
-          role: selectedRole || matchingAcc?.role || 'student',
-          branch: effectiveBranch || (selectedRole === 'student' ? 'Computer Science & Engineering' : (matchingAcc?.badge || 'Operations')),
-          customBranch: formData.branch === 'Other' ? formData.customBranch.trim() : '',
-          college: formData.college || 'Indian Institute of Technology',
-          rollNumber: formData.rollNumber || (selectedRole === 'student' ? '2024/CSE/084' : undefined),
-          graduationBatch: formData.batch || '2026',
-          status: 'ACTIVE',
-          onboardingCompleted: authMode === 'register' && selectedRole === 'student' ? false : true,
-          currentOnboardingStep: authMode === 'register' && selectedRole === 'student' ? 1 : 7,
-          onboardingStatus: authMode === 'register' && selectedRole === 'student' ? 'PENDING' : 'COMPLETED',
-        };
+          role: selectedRole,
+          password: formData.password,
+          college: formData.college,
+          branch: formData.branch === 'Other' ? formData.customBranch.trim() : formData.branch,
+          graduationBatch: formData.batch,
+          rollNumber: formData.rollNumber,
+        });
+        if (!response?.user) throw new Error('Unable to create your account.');
+        if (response.user.role !== selectedRole) throw new Error('This signup is unavailable for the selected role.');
+        setFormData(current => ({ ...current, email, password: '', confirmPassword: '' }));
+        setAuthMode('login');
+        setSuccessMsg('Account created. Sign in with your email and password.');
+        return;
       }
 
-      if (authMode === 'register' && selectedRole === 'student') {
-        user.onboardingCompleted = false;
-        user.currentOnboardingStep = 1;
-        user.onboardingStatus = 'PENDING';
-      }
-
-      if (user.role === 'management') destinationPortal = 'management';
-      setCurrentUser(user);
-      setPortalMode(destinationPortal);
-      setPortalRole(user.role);
-      if (user.graduationBatch) setGraduationBatch(user.graduationBatch);
-
-      // Determine redirect target strictly for Student in Placement Portal
-      let targetRoute = null;
-      if (destinationPortal === 'placement' && (selectedRole === 'student' || user.role === 'student')) {
-        const isProfileComplete = user.onboardingCompleted === true && user.onboardingStatus === 'COMPLETED';
-        if (authMode === 'register' || !isProfileComplete) {
-          targetRoute = 'student-onboarding';
-        } else {
-          targetRoute = 'placement-portal';
-        }
-      }
-
-      onAuthSuccess(user, destinationPortal, targetRoute);
+      await signIn(email, formData.password);
     } catch (error) {
       setErrorMsg(error.message || 'Unable to sign in. Please try again.');
     } finally {
@@ -410,8 +234,7 @@ export default function AuthPortalPage({ initialPortal = 'institute', initialMod
   const handleAuthBack = () => {
     setErrorMsg('');
     if (authMode === 'register') {
-      // Create Account -> Back -> Previous Sign In page
-      setAuthMode('login');
+      changeAuthMode('login');
       return;
     }
     if (typeof onBackToGateway === 'function') {
@@ -529,7 +352,7 @@ export default function AuthPortalPage({ initialPortal = 'institute', initialMod
                     <button
                       key={mode}
                       type="button"
-                      onClick={() => { setAuthMode(mode); setErrorMsg(''); }}
+                      onClick={() => changeAuthMode(mode)}
                       className={`auth-mode-tab ${authMode === mode ? 'is-active' : ''}`}
                     >
                       {mode === 'login' ? 'Sign in' : 'Create account'}
@@ -544,7 +367,7 @@ export default function AuthPortalPage({ initialPortal = 'institute', initialMod
               {/* Role Picker */}
               <div className="mb-3.5">
                 <div className="mb-1.5 flex items-center justify-between">
-                  <label className="text-xs font-bold text-slate-700">I’m signing in as</label>
+                  <label className="text-xs font-bold text-slate-700">{authMode === 'register' ? 'Account type' : 'I’m signing in as'}</label>
                   <span className="text-[11px] text-slate-400">Choose your workspace</span>
                 </div>
                 <div className={`grid gap-1.5 ${roleOptions.length === 3 ? 'grid-cols-1 sm:grid-cols-3' : 'grid-cols-2 sm:grid-cols-3'}`}>
@@ -571,210 +394,205 @@ export default function AuthPortalPage({ initialPortal = 'institute', initialMod
               {successMsg && <div className="mb-3 flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800"><CheckCircle2 className="h-4 w-4" />{successMsg}</div>}
 
               {/* Input Form with zero-overlap InputField */}
-              <form onSubmit={handleSubmit} className="space-y-3">
-                {authMode === 'register' && (
-                  <InputField label="Full name" icon={User}>
-                    <input
-                      type="text"
-                      name="fullName"
-                      value={formData.fullName}
-                      onChange={handleInputChange}
-                      placeholder="Enter full name"
-                      className={fieldClass}
-                      required
-                    />
-                  </InputField>
-                )}
-
-                <InputField
-                  label={
-                    <span className="flex items-center justify-between">
-                      <span>Email address</span>
-                      {authMode === 'login' && (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.preventDefault();
-                            const acc = HARDCODED_ACCOUNTS.find((a) => a.role === selectedRole) || HARDCODED_ACCOUNTS[0];
-                            handleAutofill(acc);
-                          }}
-                          className="text-[11px] font-bold text-orange-600 hover:text-orange-700 flex items-center gap-1 cursor-pointer"
-                        >
-                          <Sparkles className="w-3 h-3 text-orange-500" />
-                          <span>Autofill {roleOptions.find((r) => r.id === selectedRole)?.label || 'Credentials'}</span>
-                        </button>
-                      )}
-                    </span>
-                  }
-                  icon={Mail}
-                >
-                  <input
-                    type="email"
-                    name="email"
-                    value={formData.email}
-                    onChange={handleInputChange}
-                    placeholder={selectedRole === 'hr' ? 'recruiter@company.com' : 'you@university.edu'}
-                    className={fieldClass}
-                    required
-                  />
-                </InputField>
-                {formData.email && (
-                  <div className="mt-1 flex items-center gap-1.5 text-[11px] px-1">
-                    {isCollegeEmail(formData.email) ? (
-                      <span className="text-emerald-400 font-semibold flex items-center gap-1">
-                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-                        Verified College Domain (.edu / .ac.in / .edu.in)
-                      </span>
-                    ) : selectedRole === 'student' ? (
-                      <span className="text-amber-300 font-medium flex items-center gap-1">
-                        <CircleHelp className="w-3.5 h-3.5 text-amber-300" />
-                        Please use official college email (.edu, .ac.in, .edu.in)
-                      </span>
-                    ) : null}
-                  </div>
-                )}
-
-                {authMode === 'register' && selectedRole === 'student' && (
-                  <>
-                    <InputField label="Branch / specialization" icon={GraduationCap}>
-                      <select
-                        name="branch"
-                        aria-label="Branch / specialization"
-                        value={formData.branch}
-                        onChange={handleInputChange}
-                        className={fieldClass}
-                        required
-                      >
-                        <option value="" disabled>Select your branch</option>
-                        {SIGNUP_BRANCHES.map((branch) => (
-                          <option key={branch} value={branch}>{branch}</option>
-                        ))}
-                      </select>
-                    </InputField>
-
-                    {formData.branch === 'Other' && (
-                      <InputField label="Enter Your Branch / Specialization" icon={GraduationCap}>
-                        <input
-                          type="text"
-                          name="customBranch"
-                          aria-label="Enter Your Branch / Specialization"
-                          value={formData.customBranch || ''}
-                          onChange={handleInputChange}
-                          placeholder="e.g. Artificial Intelligence, Aerospace Engineering"
-                          className={fieldClass}
-                          required
-                        />
-                      </InputField>
-                    )}
-                  </>
-                )}
-
-                {authMode === 'register' && selectedRole === 'student' && (
-                  <div className="grid grid-cols-2 gap-2.5">
-                    <InputField label="Roll number">
+              {staffRegistration ? (
+                <div className="space-y-3">
+                  <p className="text-sm text-slate-600">
+                    Ask your administrator to create your staff account. Once it’s ready, sign in with the credentials they provide.
+                  </p>
+                  <button type="button" onClick={() => changeAuthMode('login')} className="auth-submit-button py-2.5">
+                    <span>Go to sign in</span>
+                    <ArrowRight className="h-4 w-4" />
+                  </button>
+                </div>
+              ) : (
+                <form onSubmit={handleSubmit} className="space-y-3">
+                  {authMode === 'register' && (
+                    <InputField label="Full name" icon={User}>
                       <input
                         type="text"
-                        name="rollNumber"
-                        value={formData.rollNumber}
+                        name="fullName"
+                        value={formData.fullName}
                         onChange={handleInputChange}
-                        placeholder="2024/CSE/084"
-                        className={`${fieldClass} no-icon`}
+                        placeholder="Enter full name"
+                        className={fieldClass}
+                        required
                       />
                     </InputField>
-                    <InputField label="Graduation batch">
-                      <select
-                        name="batch"
-                        value={formData.batch}
-                        onChange={handleInputChange}
-                        className={`${fieldClass} no-icon`}
-                      >
-                        <option value="">Choose batch</option>
-                        {Array.from({ length: 7 }, (_, index) => String(new Date().getFullYear() + index)).map((year) => (
-                          <option key={year} value={year}>{year}</option>
-                        ))}
-                      </select>
-                    </InputField>
-                  </div>
-                )}
+                  )}
 
-                {authMode === 'register' && selectedRole === 'hr' && (
-                  <InputField label="Company / organization">
+                  <InputField
+                    label={
+                      <span className="flex items-center justify-between">
+                        <span>Email address</span>
+                        {authMode === 'login' && demoEmailByRole[selectedRole] && (import.meta.env.DEV || selectedRole === 'management') && (
+                          <button
+                            type="button"
+                            className="text-xs font-semibold text-indigo-600"
+                            disabled={isSubmitting}
+                            onClick={autofillDemo}
+                          >
+                            {import.meta.env.DEV ? 'Demo autofill' : 'Autofill email'}
+                          </button>
+                        )}
+                      </span>
+                    }
+                    icon={Mail}
+                  >
                     <input
-                      type="text"
-                      name="companyName"
-                      value={formData.companyName}
+                      type="email"
+                      name="email"
+                      autoComplete={authMode === 'login' ? 'username' : 'email'}
+                      value={formData.email}
                       onChange={handleInputChange}
-                      placeholder="Enter company name"
-                      className={`${fieldClass} no-icon`}
-                      required
-                    />
-                  </InputField>
-                )}
-
-                <InputField
-                  label="Password"
-                  icon={Lock}
-                  action={
-                    <button
-                      type="button"
-                      onClick={() => setShowPassword(!showPassword)}
-                      className="auth-input-action p-1"
-                      aria-label={showPassword ? 'Hide password' : 'Show password'}
-                    >
-                      {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                    </button>
-                  }
-                >
-                  <input
-                    type={showPassword ? 'text' : 'password'}
-                    name="password"
-                    autoComplete={authMode === 'register' ? 'new-password' : 'current-password'}
-                    value={formData.password}
-                    onChange={handleInputChange}
-                    placeholder="Enter your password"
-                    className={`${fieldClass} has-action`}
-                    required
-                  />
-                </InputField>
-
-                {authMode === 'register' && (
-                  <InputField label="Confirm password" icon={Lock}>
-                    <input
-                      type={showPassword ? 'text' : 'password'}
-                      name="confirmPassword"
-                      autoComplete="new-password"
-                      value={formData.confirmPassword}
-                      onChange={handleInputChange}
-                      placeholder="Repeat your password"
+                      placeholder={selectedRole === 'hr' ? 'recruiter@company.com' : 'you@university.edu'}
                       className={fieldClass}
                       required
                     />
                   </InputField>
-                )}
-
-                <div className="flex items-center justify-between pt-0.5 text-[11px] font-medium">
-                  <label className="flex cursor-pointer items-center gap-2 text-slate-500">
-                    <input type="checkbox" defaultChecked className="h-3.5 w-3.5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500" />
-                    Keep me signed in
-                  </label>
-                  {authMode === 'login' && (
-                    <button type="button" className="text-indigo-600 transition hover:text-indigo-800">
-                      Forgot password?
-                    </button>
+                  {formData.email && (
+                    <div className="mt-1 flex items-center gap-1.5 text-[11px] px-1">
+                      {isCollegeEmail(formData.email) ? (
+                        <span className="text-emerald-400 font-semibold flex items-center gap-1">
+                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+                          Verified College Domain (.edu / .ac.in / .edu.in)
+                        </span>
+                      ) : selectedRole === 'student' ? (
+                        <span className="text-amber-300 font-medium flex items-center gap-1">
+                          <CircleHelp className="w-3.5 h-3.5 text-amber-300" />
+                          Please use official college email (.edu, .ac.in, .edu.in)
+                        </span>
+                      ) : null}
+                    </div>
                   )}
-                </div>
 
-                <button type="submit" disabled={isSubmitting} className="auth-submit-button py-2.5 disabled:opacity-75 disabled:cursor-wait">
-                  <span>
-                    {isSubmitting
-                      ? 'Saving to database...'
-                      : authMode === 'login'
-                        ? `Continue as ${roleOptions.find((role) => role.id === selectedRole)?.label}`
-                        : 'Create account & continue'}
-                  </span>
-                  <ArrowRight className="h-4 w-4" />
-                </button>
-              </form>
+                  {authMode === 'register' && selectedRole === 'student' && (
+                    <>
+                      <InputField label="Branch / specialization" icon={GraduationCap}>
+                        <select
+                          name="branch"
+                          aria-label="Branch / specialization"
+                          value={formData.branch}
+                          onChange={handleInputChange}
+                          className={fieldClass}
+                          required
+                        >
+                          <option value="" disabled>Select your branch</option>
+                          {SIGNUP_BRANCHES.map((branch) => (
+                            <option key={branch} value={branch}>{branch}</option>
+                          ))}
+                        </select>
+                      </InputField>
+
+                      {formData.branch === 'Other' && (
+                        <InputField label="Enter Your Branch / Specialization" icon={GraduationCap}>
+                          <input
+                            type="text"
+                            name="customBranch"
+                            aria-label="Enter Your Branch / Specialization"
+                            value={formData.customBranch || ''}
+                            onChange={handleInputChange}
+                            placeholder="e.g. Artificial Intelligence, Aerospace Engineering"
+                            className={fieldClass}
+                            required
+                          />
+                        </InputField>
+                      )}
+                    </>
+                  )}
+
+                  {authMode === 'register' && selectedRole === 'student' && (
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <InputField label="Roll number">
+                        <input
+                          type="text"
+                          name="rollNumber"
+                          value={formData.rollNumber}
+                          onChange={handleInputChange}
+                          placeholder="2024/CSE/084"
+                          className={`${fieldClass} no-icon`}
+                        />
+                      </InputField>
+                      <InputField label="Graduation batch">
+                        <select
+                          name="batch"
+                          value={formData.batch}
+                          onChange={handleInputChange}
+                          className={`${fieldClass} no-icon`}
+                        >
+                          <option value="">Choose batch</option>
+                          {Array.from({ length: 7 }, (_, index) => String(new Date().getFullYear() + index)).map((year) => (
+                            <option key={year} value={year}>{year}</option>
+                          ))}
+                        </select>
+                      </InputField>
+                    </div>
+                  )}
+
+                  <InputField
+                    label="Password"
+                    icon={Lock}
+                    action={
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword(!showPassword)}
+                        className="auth-input-action p-1"
+                        aria-label={showPassword ? 'Hide password' : 'Show password'}
+                      >
+                        {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                      </button>
+                    }
+                  >
+                    <input
+                      type={showPassword ? 'text' : 'password'}
+                      name="password"
+                      autoComplete={authMode === 'register' ? 'new-password' : 'current-password'}
+                      value={formData.password}
+                      onChange={handleInputChange}
+                      placeholder="Enter your password"
+                      className={`${fieldClass} has-action`}
+                      required
+                    />
+                  </InputField>
+
+                  {authMode === 'register' && (
+                    <InputField label="Confirm password" icon={Lock}>
+                      <input
+                        type={showPassword ? 'text' : 'password'}
+                        name="confirmPassword"
+                        autoComplete="new-password"
+                        value={formData.confirmPassword}
+                        onChange={handleInputChange}
+                        placeholder="Repeat your password"
+                        className={fieldClass}
+                        required
+                      />
+                    </InputField>
+                  )}
+
+                  <div className="flex items-center justify-between pt-0.5 text-[11px] font-medium">
+                    <label className="flex cursor-pointer items-center gap-2 text-slate-500">
+                      <input type="checkbox" defaultChecked className="h-3.5 w-3.5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500" />
+                      Keep me signed in
+                    </label>
+                    {authMode === 'login' && (
+                      <button type="button" className="text-indigo-600 transition hover:text-indigo-800">
+                        Forgot password?
+                      </button>
+                    )}
+                  </div>
+
+                  <button type="submit" disabled={isSubmitting} className="auth-submit-button py-2.5 disabled:opacity-75 disabled:cursor-wait">
+                    <span>
+                      {isSubmitting
+                        ? 'Saving to database...'
+                        : authMode === 'login'
+                          ? `Continue as ${roleOptions.find((role) => role.id === selectedRole)?.label}`
+                          : 'Create account'}
+                    </span>
+                    <ArrowRight className="h-4 w-4" />
+                  </button>
+                </form>
+              )}
 
               <p className="mt-3 flex items-center justify-center gap-1.5 text-center text-[10px] leading-4 text-slate-400">
                 <ShieldCheck className="h-3.5 w-3.5 text-emerald-500" />

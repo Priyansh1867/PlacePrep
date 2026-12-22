@@ -147,15 +147,17 @@ export default function AuthPortalPage({ initialPortal = 'institute', initialMod
       ? `${selectedRole}@demo.placeprep.edu`
       : demoEmailByRole[selectedRole].trim().toLowerCase();
     const enteredPassword = formData.email.trim().toLowerCase() === email ? formData.password : '';
-    setFormData(current => ({ ...current, email, password: enteredPassword }));
+    setAuthMode('login');
+    setFormData(current => ({ ...current, email, password: enteredPassword, confirmPassword: '' }));
     setErrorMsg('');
     setSuccessMsg('');
 
-    if (!import.meta.env.DEV || isSubmitting) return;
+    if (isSubmitting) return;
 
     setIsSubmitting(true);
     try {
-      let password = showcaseDemo || selectedRole === 'student' ? studentDemo.password : enteredPassword;
+      const useLocalPassword = showcaseDemo || (import.meta.env.DEV && selectedRole === 'student');
+      let password = useLocalPassword ? studentDemo.password : enteredPassword;
       if (!password && window.PasswordCredential && navigator.credentials) {
         const saved = await navigator.credentials
           .get({ password: true, mediation: 'required' })
@@ -368,7 +370,14 @@ export default function AuthPortalPage({ initialPortal = 'institute', initialMod
               <div className="mb-3.5">
                 <div className="mb-1.5 flex items-center justify-between">
                   <label className="text-xs font-bold text-slate-700">{authMode === 'register' ? 'Account type' : 'I’m signing in as'}</label>
-                  <span className="text-[11px] text-slate-400">Choose your workspace</span>
+                  <button
+                    type="button"
+                    className="text-xs font-semibold text-indigo-600 disabled:opacity-50"
+                    onClick={autofillDemo}
+                    disabled={isSubmitting}
+                  >
+                    Demo autofill
+                  </button>
                 </div>
                 <div className={`grid gap-1.5 ${roleOptions.length === 3 ? 'grid-cols-1 sm:grid-cols-3' : 'grid-cols-2 sm:grid-cols-3'}`}>
                   {roleOptions.map(({ id, label, icon: Icon, description }) => (
@@ -421,21 +430,7 @@ export default function AuthPortalPage({ initialPortal = 'institute', initialMod
                   )}
 
                   <InputField
-                    label={
-                      <span className="flex items-center justify-between">
-                        <span>Email address</span>
-                        {authMode === 'login' && demoEmailByRole[selectedRole] && (import.meta.env.DEV || selectedRole === 'management') && (
-                          <button
-                            type="button"
-                            className="text-xs font-semibold text-indigo-600"
-                            disabled={isSubmitting}
-                            onClick={autofillDemo}
-                          >
-                            {import.meta.env.DEV ? 'Demo autofill' : 'Autofill email'}
-                          </button>
-                        )}
-                      </span>
-                    }
+                    label="Email address"
                     icon={Mail}
                   >
                     <input

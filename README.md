@@ -314,3 +314,14 @@ AI Mock Interview now draws Technical, HR, and Managerial rounds directly from t
 `POST /api/ai/interview/evaluate` requires authentication and uses a dedicated tool-free AI coach. Scores and feedback are validated before display. Failed AI requests preserve the draft and allow retry or unscored reference review. Session averages include only AI-reviewed answers; unscored practice does not create a fabricated analytics score. Camera preview is not recorded or uploaded by the app.
 
 Checks: `node --test src/tests/mockInterview.test.js src/tests/questionBank.test.js` and, from backend, `mvn -Dtest=InterviewEvaluationControllerTest test`.
+
+## Local showcase with all eight roles
+
+On Windows, run these commands from the repository root. The showcase uses the same Node, Java, and Maven prerequisites as the app.
+
+```powershell
+npm ci
+powershell -NoProfile -ExecutionPolicy Bypass -File .\backend\dev\run-showcase.ps1
+```
+
+Open [the local showcase](http://127.0.0.1:5175/#auth-portal) once Spring starts. Select any role and use **Demo autofill** to sign in with a sample account, or choose **Create account** to register that role directly. The showcase uses a separate in-memory H2 database that resets when it stops.

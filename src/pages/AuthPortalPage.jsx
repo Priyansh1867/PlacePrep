@@ -35,6 +35,8 @@ const rolesByPortal = {
 const studentDemo = { email: 'student@demo.placeprep.edu', password: 'PlacePrepDemo2026' };
 
 const showcaseDemo = import.meta.env.DEV && import.meta.env.VITE_PLACEPREP_SHOWCASE === 'true';
+const showcaseUrl = import.meta.env.VITE_PLACEPREP_SHOWCASE_URL
+  || (import.meta.env.DEV ? 'http://127.0.0.1:5175/#auth-portal' : '');
 
 const demoEmailByRole = {
   student: studentDemo.email,
@@ -93,6 +95,7 @@ export default function AuthPortalPage({ initialPortal = 'institute', initialMod
   const activePortal = useMemo(() => portalOptions.find((item) => item.id === portalBranch), [portalBranch]);
   const ActivePortalIcon = activePortal.icon;
   const roleOptions = rolesByPortal[portalBranch];
+  const canDemoSignIn = showcaseDemo || (import.meta.env.DEV && selectedRole === 'student');
   const staffRegistration = authMode === 'register' && selectedRole !== 'student' && !showcaseDemo;
 
   const handleRoleSelect = (roleId) => {
@@ -152,27 +155,11 @@ export default function AuthPortalPage({ initialPortal = 'institute', initialMod
     setErrorMsg('');
     setSuccessMsg('');
 
-    if (isSubmitting) return;
+    if (!canDemoSignIn || isSubmitting) return;
 
     setIsSubmitting(true);
     try {
-      const useLocalPassword = showcaseDemo || (import.meta.env.DEV && selectedRole === 'student');
-      let password = useLocalPassword ? studentDemo.password : enteredPassword;
-      if (!password && window.PasswordCredential && navigator.credentials) {
-        const saved = await navigator.credentials
-          .get({ password: true, mediation: 'required' })
-          .catch(() => null);
-        if (saved?.type === 'password' && saved.id.toLowerCase() === email) {
-          password = saved.password;
-        }
-      }
-
-      if (!password) {
-        setErrorMsg('Enter or select the saved demo password, then click Demo autofill.');
-        return;
-      }
-
-      await signIn(email, password);
+      await signIn(email, studentDemo.password);
     } catch (error) {
       setErrorMsg(error.message || 'Unable to sign in with this demo account.');
     } finally {
@@ -376,7 +363,7 @@ export default function AuthPortalPage({ initialPortal = 'institute', initialMod
                     onClick={autofillDemo}
                     disabled={isSubmitting}
                   >
-                    Demo autofill
+                    {canDemoSignIn ? 'Demo autofill' : 'Autofill email'}
                   </button>
                 </div>
                 <div className={`grid gap-1.5 ${roleOptions.length === 3 ? 'grid-cols-1 sm:grid-cols-3' : 'grid-cols-2 sm:grid-cols-3'}`}>
@@ -403,6 +390,13 @@ export default function AuthPortalPage({ initialPortal = 'institute', initialMod
               {successMsg && <div className="mb-3 flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800"><CheckCircle2 className="h-4 w-4" />{successMsg}</div>}
 
               {/* Input Form with zero-overlap InputField */}
+              {!showcaseDemo && showcaseUrl && (
+                <p className="mb-3 text-xs text-slate-600">
+                  To try all roles with one-click sign-in and signup,{' '}
+                  <a className="font-semibold text-indigo-600 hover:underline" href={showcaseUrl}>open the demo showcase</a>.
+                </p>
+              )}
+
               {staffRegistration ? (
                 <div className="space-y-3">
                   <p className="text-sm text-slate-600">

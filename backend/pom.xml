@@ -16,6 +16,7 @@
     <description>PlacePrep Smart Placement Preparation Platform API</description>
     <properties>
         <java.version>23</java.version>
+        <h2.scope>test</h2.scope>
         <spring-ai.version>1.1.8</spring-ai.version>
     </properties>
     <dependencies>
@@ -52,7 +53,7 @@
         <dependency>
             <groupId>com.h2database</groupId>
             <artifactId>h2</artifactId>
-            <scope>test</scope>
+            <scope>${h2.scope}</scope>
         </dependency>
         <dependency>
             <groupId>org.projectlombok</groupId>
@@ -99,6 +100,14 @@
             </dependency>
         </dependencies>
     </dependencyManagement>
+    <profiles>
+        <profile>
+            <id>showcase</id>
+            <properties>
+                <h2.scope>runtime</h2.scope>
+            </properties>
+        </profile>
+    </profiles>
     <build>
         <finalName>app</finalName>
         <plugins>

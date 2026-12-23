@@ -186,9 +186,10 @@ public class UserService {
     private boolean isShowcaseRegistrationEnabled() {
         return environment != null
                 && environment.getProperty("placeprep.showcase.registration", Boolean.class, false)
-                && environment.acceptsProfiles(Profiles.of("test"))
-                && "127.0.0.1".equals(environment.getProperty("server.address"))
-                && "jdbc:h2:mem:placeprep_showcase".equals(environment.getProperty("spring.datasource.url"));
+                && "jdbc:h2:mem:placeprep_showcase".equals(environment.getProperty("spring.datasource.url"))
+                && (environment.acceptsProfiles(Profiles.of("showcase & !mysql"))
+                    || (environment.acceptsProfiles(Profiles.of("test & !mysql"))
+                        && "127.0.0.1".equals(environment.getProperty("server.address"))));
     }
 
     public User login(String email, String password) {

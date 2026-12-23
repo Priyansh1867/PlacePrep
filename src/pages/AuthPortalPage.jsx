@@ -34,7 +34,7 @@ const rolesByPortal = {
 // Public credentials for the isolated local Student demo account.
 const studentDemo = { email: 'student@demo.placeprep.edu', password: 'PlacePrepDemo2026' };
 
-const showcaseDemo = import.meta.env.DEV && import.meta.env.VITE_PLACEPREP_SHOWCASE === 'true';
+const showcaseDemo = import.meta.env.VITE_PLACEPREP_SHOWCASE === 'true';
 const showcaseUrl = import.meta.env.VITE_PLACEPREP_SHOWCASE_URL
   || (import.meta.env.DEV ? 'http://127.0.0.1:5175/#auth-portal' : '');
 

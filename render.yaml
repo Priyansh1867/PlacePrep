@@ -1,0 +1,7 @@
+services:
+  - type: web
+    name: placeprep-public-showcase
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile.showcase
+    healthCheckPath: /api/companies
